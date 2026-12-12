@@ -1,0 +1,28 @@
+.DS_Store
+.env
+*.pw
+*.key
+*.jks
+*.keystore
+keystore.properties
+local.properties
+
+# Server / Data
+data/
+server/aglibrarian
+server/webdist/*
+!server/webdist/.gitkeep
+
+# Web
+web/node_modules/
+web/dist/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
+android/keystore.properties
+android/*.jks
+android/*.keystore

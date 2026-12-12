@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.AgLibrarian" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
