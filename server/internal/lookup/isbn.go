@@ -151,7 +151,39 @@ func (s *Service) LookupISBN(ctx context.Context, rawISBN string) (*BookLookupRe
 		}
 	}
 
+	// 4. Direct cover fallback (DNB MVB cover -> Open Library direct cover)
+	if merged.CoverURL == "" {
+		if cover := s.probeCoverURL(ctx, isbn13); cover != "" {
+			merged.CoverURL = cover
+		}
+	}
+
 	return merged, nil
+}
+
+func (s *Service) probeCoverURL(ctx context.Context, isbn13 string) string {
+	candidates := []string{
+		"https://portal.dnb.de/opac/mvb/cover?isbn=" + isbn13,
+		"https://covers.openlibrary.org/b/isbn/" + isbn13 + "-L.jpg?default=false",
+	}
+	for _, cand := range candidates {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, cand, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "agLibrarian/1.0")
+		resp, err := s.client.Do(req)
+		if err != nil {
+			continue
+		}
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		buf, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && strings.HasPrefix(ct, "image/") && len(buf) >= 512 {
+			return cand
+		}
+	}
+	return ""
 }
 
 func mergeResult(dst, src *BookLookupResult, source string) {

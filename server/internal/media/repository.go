@@ -48,15 +48,6 @@ func (r *Repository) CreateItem(ctx context.Context, userID string, in CreateIte
 		return nil, fmt.Errorf("%w: invalid status", ErrInvalidInput)
 	}
 
-	var coverFilename string
-	if strings.HasPrefix(in.CoverURL, "http://") || strings.HasPrefix(in.CoverURL, "https://") {
-		if saved, err := r.covers.DownloadFromURL(ctx, in.CoverURL); err == nil {
-			coverFilename = saved
-		}
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	id := uuid.NewString()
 	barcode := normalizeBarcode(in.Barcode)
 	if barcode == "" && in.Book != nil {
 		if in.Book.ISBN13 != "" {
@@ -65,6 +56,14 @@ func (r *Repository) CreateItem(ctx context.Context, userID string, in CreateIte
 			barcode = normalizeBarcode(in.Book.ISBN10)
 		}
 	}
+
+	var coverFilename string
+	if saved, err := r.covers.FetchAutoCover(ctx, in.CoverURL, barcode); err == nil {
+		coverFilename = saved
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	id := uuid.NewString()
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -109,6 +108,11 @@ func (r *Repository) CreateItem(ctx context.Context, userID string, in CreateIte
 		if err != nil {
 			return nil, err
 		}
+		cleanAuthors, err := replaceAuthorsTx(ctx, tx, id, book.Authors)
+		if err != nil {
+			return nil, err
+		}
+		book.Authors = cleanAuthors
 	}
 
 	cleanTags, err := replaceTagsTx(ctx, tx, id, in.Tags)
@@ -198,6 +202,11 @@ func (r *Repository) UpdateItem(ctx context.Context, id, userID string, in Creat
 		if err != nil {
 			return nil, err
 		}
+		cleanAuthors, err := replaceAuthorsTx(ctx, tx, id, book.Authors)
+		if err != nil {
+			return nil, err
+		}
+		book.Authors = cleanAuthors
 	}
 
 	cleanTags, err := replaceTagsTx(ctx, tx, id, in.Tags)
@@ -214,6 +223,12 @@ func (r *Repository) UpdateItem(ctx context.Context, id, userID string, in Creat
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+
+	if existing.CoverFilename == "" && (barcode != "" || strings.HasPrefix(in.CoverURL, "http")) {
+		if saved, err := r.covers.FetchAutoCover(ctx, in.CoverURL, barcode); err == nil && saved != "" {
+			_ = r.SetCoverFilename(ctx, id, saved)
+		}
 	}
 
 	return r.GetItem(ctx, id, userID)
@@ -372,6 +387,10 @@ func (r *Repository) ListItems(ctx context.Context, userID string, f ListFilter)
 		clauses = append(clauses, `m.id IN (SELECT mt.media_item_id FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE t.name = ? COLLATE NOCASE)`)
 		args = append(args, strings.TrimSpace(f.Tag))
 	}
+	if f.Author != "" {
+		clauses = append(clauses, `m.id IN (SELECT ma.media_item_id FROM media_authors ma JOIN authors a ON a.id = ma.author_id WHERE a.name = ? COLLATE NOCASE)`)
+		args = append(args, strings.TrimSpace(f.Author))
+	}
 	if f.ProgressStatus != "" {
 		if f.ProgressStatus == "unread" {
 			clauses = append(clauses, "(us.progress_status IS NULL OR us.progress_status = 'unread')")
@@ -444,6 +463,10 @@ func (r *Repository) SyncSince(ctx context.Context, userID, since string) (*Sync
 	if err != nil {
 		return nil, err
 	}
+	authors, err := r.ListAuthors(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return &SyncResponse{
 		ServerTime: serverTime,
@@ -451,6 +474,7 @@ func (r *Repository) SyncSince(ctx context.Context, userID, since string) (*Sync
 		DeletedIDs: deletedIDs,
 		Locations:  locations,
 		Tags:       tags,
+		Authors:    authors,
 	}, nil
 }
 
@@ -666,6 +690,144 @@ func (r *Repository) ListTags(ctx context.Context) ([]Tag, error) {
 		}
 	}
 	return tags, rows.Err()
+}
+
+// Authors
+
+func (r *Repository) BackfillAuthors(ctx context.Context) error {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT b.media_item_id, b.authors_json
+		FROM book_details b
+		JOIN media_items m ON m.id = b.media_item_id
+		WHERE m.deleted_at IS NULL AND b.authors_json != '[]' AND b.authors_json != ''
+	`)
+	if err != nil {
+		return err
+	}
+	type pair struct {
+		id      string
+		authors []string
+	}
+	var pairs []pair
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var list []string
+		if err := json.Unmarshal([]byte(raw), &list); err == nil && len(list) > 0 {
+			pairs = append(pairs, pair{id: id, authors: list})
+		}
+	}
+	_ = rows.Close()
+
+	if len(pairs) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, p := range pairs {
+		if _, err := replaceAuthorsTx(ctx, tx, p.id, p.authors); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *Repository) ListAuthors(ctx context.Context) ([]Author, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT a.id, a.name, a.created_at,
+		       (SELECT COUNT(*) FROM media_authors ma JOIN media_items m ON m.id = ma.media_item_id WHERE ma.author_id = a.id AND m.deleted_at IS NULL)
+		FROM authors a
+		ORDER BY a.name COLLATE NOCASE ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	authors := make([]Author, 0)
+	for rows.Next() {
+		var a Author
+		if err := rows.Scan(&a.ID, &a.Name, &a.CreatedAt, &a.ItemCount); err != nil {
+			return nil, err
+		}
+		authors = append(authors, a)
+	}
+	return authors, rows.Err()
+}
+
+func (r *Repository) CreateAuthor(ctx context.Context, name string) (*Author, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 120 {
+		return nil, fmt.Errorf("%w: author name required", ErrInvalidInput)
+	}
+	var existing Author
+	err := r.db.QueryRowContext(ctx, `SELECT id, name, created_at FROM authors WHERE name = ? COLLATE NOCASE`, name).
+		Scan(&existing.ID, &existing.Name, &existing.CreatedAt)
+	if err == nil {
+		return &existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	a := &Author{
+		ID:        uuid.NewString(),
+		Name:      name,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO authors (id, name, created_at) VALUES (?, ?, ?)`, a.ID, a.Name, a.CreatedAt); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (r *Repository) DeleteAuthor(ctx context.Context, id string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM authors WHERE id = ?`, id)
+	return err
+}
+
+func replaceAuthorsTx(ctx context.Context, tx *sql.Tx, itemID string, authors []string) ([]string, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_authors WHERE media_item_id = ?`, itemID); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{})
+	clean := make([]string, 0, len(authors))
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	for _, raw := range authors {
+		name := strings.TrimSpace(raw)
+		if name == "" || len(name) > 120 {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+
+		var authorID, canonicalName string
+		err := tx.QueryRowContext(ctx, `SELECT id, name FROM authors WHERE name = ? COLLATE NOCASE`, name).Scan(&authorID, &canonicalName)
+		if errors.Is(err, sql.ErrNoRows) {
+			authorID = uuid.NewString()
+			canonicalName = name
+			if _, err := tx.ExecContext(ctx, `INSERT INTO authors (id, name, created_at) VALUES (?, ?, ?)`, authorID, canonicalName, now); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		}
+
+		clean = append(clean, canonicalName)
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_authors (media_item_id, author_id, position) VALUES (?, ?, ?)`, itemID, authorID, len(clean)-1); err != nil {
+			return nil, err
+		}
+	}
+	return clean, nil
 }
 
 // Helpers

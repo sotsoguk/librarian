@@ -101,6 +101,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/items/{id}", s.withAuth(s.handleDeleteItem))
 	s.mux.HandleFunc("PUT /api/v1/items/{id}/state", s.withAuth(s.handleUpsertState))
 	s.mux.HandleFunc("POST /api/v1/items/{id}/cover", s.withAuth(s.handleUploadCover))
+	s.mux.HandleFunc("POST /api/v1/items/{id}/cover/fetch", s.withAuth(s.handleFetchCover))
 
 	s.mux.HandleFunc("GET /api/v1/covers/{filename}", s.withAuth(s.handleServeCover))
 	s.mux.HandleFunc("GET /api/v1/lookup/isbn/{isbn}", s.withAuth(s.handleLookupISBN))
@@ -109,6 +110,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/locations", s.withAuth(s.handleListLocations))
 	s.mux.HandleFunc("POST /api/v1/locations", s.withAuth(s.handleCreateLocation))
 	s.mux.HandleFunc("DELETE /api/v1/locations/{id}", s.withAuth(s.handleDeleteLocation))
+
+	s.mux.HandleFunc("GET /api/v1/authors", s.withAuth(s.handleListAuthors))
+	s.mux.HandleFunc("POST /api/v1/authors", s.withAuth(s.handleCreateAuthor))
+	s.mux.HandleFunc("DELETE /api/v1/authors/{id}", s.withAuth(s.handleDeleteAuthor))
 
 	s.mux.HandleFunc("GET /api/v1/tags", s.withAuth(s.handleListTags))
 	s.mux.HandleFunc("GET /api/v1/export/json", s.withAuth(s.handleExportJSON))
@@ -479,6 +484,7 @@ func (s *Server) handleListItems(w http.ResponseWriter, r *http.Request) {
 		LocationID:     q.Get("location_id"),
 		Status:         q.Get("status"),
 		Tag:            q.Get("tag"),
+		Author:         q.Get("author"),
 		ProgressStatus: q.Get("progress_status"),
 		Barcode:        q.Get("barcode"),
 		SortBy:         q.Get("sort"),
@@ -646,6 +652,52 @@ func (s *Server) handleUploadCover(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleFetchCover(w http.ResponseWriter, r *http.Request) {
+	itemID := r.PathValue("id")
+	item, err := s.repo.GetItem(r.Context(), itemID, currentUser(r).ID)
+	if err != nil {
+		if errors.Is(err, media.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "item not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load item")
+		return
+	}
+
+	isbn := item.Barcode
+	if isbn == "" && item.Book != nil {
+		if item.Book.ISBN13 != "" {
+			isbn = item.Book.ISBN13
+		} else {
+			isbn = item.Book.ISBN10
+		}
+	}
+	if isbn == "" {
+		writeError(w, http.StatusBadRequest, "item has no ISBN/barcode for automatic cover lookup")
+		return
+	}
+
+	preferred := ""
+	if res, err := s.lookupSvc.LookupISBN(r.Context(), isbn); err == nil && res != nil {
+		preferred = res.CoverURL
+	}
+
+	filename, err := s.repo.Covers().FetchAutoCover(r.Context(), preferred, isbn)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "no cover image found for this ISBN")
+		return
+	}
+	if err := s.repo.SetCoverFilename(r.Context(), itemID, filename); err != nil {
+		s.repo.Covers().Delete(filename)
+		writeError(w, http.StatusInternalServerError, "could not save cover")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"cover_url": "/api/v1/covers/" + filename,
+	})
+}
+
 func (s *Server) handleServeCover(w http.ResponseWriter, r *http.Request) {
 	filename := r.PathValue("filename")
 	fullPath, err := s.repo.Covers().ResolvePath(filename)
@@ -757,6 +809,46 @@ func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.DeleteLocation(r.Context(), r.PathValue("id")); err != nil {
 		log.Printf("delete location error: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not delete location")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleListAuthors(w http.ResponseWriter, r *http.Request) {
+	authors, err := s.repo.ListAuthors(r.Context())
+	if err != nil {
+		log.Printf("list authors error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not load authors")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"authors": authors})
+}
+
+func (s *Server) handleCreateAuthor(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	author, err := s.repo.CreateAuthor(r.Context(), req.Name)
+	if err != nil {
+		if errors.Is(err, media.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("create author error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not create author")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"author": author})
+}
+
+func (s *Server) handleDeleteAuthor(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteAuthor(r.Context(), r.PathValue("id")); err != nil {
+		log.Printf("delete author error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not delete author")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})

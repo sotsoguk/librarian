@@ -34,6 +34,9 @@ func main() {
 
 	authSvc := auth.NewService(database, cfg.SessionDays)
 	repo := media.NewRepository(database, covers)
+	if err := repo.BackfillAuthors(context.Background()); err != nil {
+		log.Printf("author backfill warning: %v", err)
+	}
 	lookupSvc := lookup.NewService()
 
 	srv := api.NewServer(cfg, authSvc, repo, lookupSvc, webdist.Assets)

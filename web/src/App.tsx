@@ -1,6 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import type {
+  Author,
   BookDetails,
   CreateItemPayload,
   Location,
@@ -44,6 +45,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
+  const [authors, setAuthors] = useState<Author[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [items, setItems] = useState<MediaItem[]>([]);
 
@@ -51,6 +53,7 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
+  const [authorFilter, setAuthorFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [progressFilter, setProgressFilter] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -76,9 +79,15 @@ export default function App() {
   }, []);
 
   const loadMetadata = async () => {
-    const [u, l, t] = await Promise.all([api.listUsers(), api.listLocations(), api.listTags()]);
+    const [u, l, a, t] = await Promise.all([
+      api.listUsers(),
+      api.listLocations(),
+      api.listAuthors(),
+      api.listTags(),
+    ]);
     setUsers(u);
     setLocations(l);
+    setAuthors(a);
     setTags(t);
   };
 
@@ -87,6 +96,7 @@ export default function App() {
       q: search,
       owner_id: ownerFilter,
       location_id: locationFilter,
+      author: authorFilter,
       status: statusFilter,
       progress_status: progressFilter,
     });
@@ -102,12 +112,12 @@ export default function App() {
     if (!user) return;
     const handle = setTimeout(() => {
       loadItems();
-    }, 150);
+    }, 140);
     return () => clearTimeout(handle);
-  }, [user, search, ownerFilter, locationFilter, statusFilter, progressFilter]);
+  }, [user, search, ownerFilter, locationFilter, authorFilter, statusFilter, progressFilter]);
 
   if (loading) {
-    return <div className="auth-wrap">Lade agLibrarian…</div>;
+    return <div className="auth-wrap">Ook… Lade The Librarian…</div>;
   }
 
   if (needsSetup) {
@@ -130,9 +140,11 @@ export default function App() {
     <div>
       <header className="topbar">
         <div className="brand">
-          <span>📚</span>
-          <span>agLibrarian</span>
-          <span className="badge">{items.length} Bücher</span>
+          <img className="brand-icon" src="/librarian-icon.png" alt="The Librarian" />
+          <div className="brand-title-wrap">
+            <span className="brand-title">The Librarian</span>
+            <span className="brand-sub">{items.length} Bücher im Regal</span>
+          </div>
         </div>
         <div className="topbar-actions">
           <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
@@ -141,7 +153,7 @@ export default function App() {
           <button className="btn" onClick={() => setShowSettings(true)}>
             Verwaltung
           </button>
-          <span className="muted">{user.display_name}</span>
+          <span className="user-pill">{user.display_name}</span>
           <button className="btn" onClick={() => api.logout()}>
             Abmelden
           </button>
@@ -149,67 +161,94 @@ export default function App() {
       </header>
 
       <main className="container">
-        <div className="toolbar">
-          <input
-            className="input"
-            type="search"
-            placeholder="Suche nach Titel, Autor, Reihe, ISBN, Tag…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select className="select" value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
-            <option value="">Alle Eigentümer</option>
-            <option value="shared">Gemeinsam</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.display_name}
-              </option>
-            ))}
-          </select>
-          <select className="select" value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)}>
-            <option value="">Alle Regale</option>
-            {locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">Alle Status</option>
-            {Object.entries(STATUS_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <select className="select" value={progressFilter} onChange={(e) => setProgressFilter(e.target.value)}>
-            <option value="">Mein Lesestatus</option>
-            {Object.entries(PROGRESS_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <button className="btn" onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}>
-            {viewMode === 'grid' ? 'Liste' : 'Kacheln'}
-          </button>
-        </div>
+        <section className="toolbar-glass">
+          <div className="toolbar">
+            <input
+              className="input"
+              type="search"
+              placeholder="Suche nach Titel, Autor, Reihe, ISBN, Tag…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select className="select" value={authorFilter} onChange={(e) => setAuthorFilter(e.target.value)}>
+              <option value="">Alle Autoren</option>
+              {authors.map((a) => (
+                <option key={a.id} value={a.name}>
+                  {a.name} ({a.item_count ?? 0})
+                </option>
+              ))}
+            </select>
+            <select className="select" value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
+              <option value="">Alle Eigentümer</option>
+              <option value="shared">Gemeinsam</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.display_name}
+                </option>
+              ))}
+            </select>
+            <select className="select" value={locationFilter} onChange={(e) => setLocationFilter(e.target.value)}>
+              <option value="">Alle Regale</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+            <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">Alle Status</option>
+              {Object.entries(STATUS_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <select className="select" value={progressFilter} onChange={(e) => setProgressFilter(e.target.value)}>
+              <option value="">Lesestatus</option>
+              {Object.entries(PROGRESS_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <button className="btn" onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}>
+              {viewMode === 'grid' ? 'Liste' : 'Kacheln'}
+            </button>
+          </div>
+        </section>
 
         {items.length === 0 ? (
-          <p className="muted">Keine Bücher gefunden. Füge dein erstes Buch per ISBN oder manuell hinzu.</p>
+          <div className="empty-state">
+            <p className="muted">Noch keine Bücher für diese Auswahl gefunden. Füge dein nächstes Buch per ISBN oder manuell hinzu.</p>
+            <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
+              + Erstes Buch hinzufügen
+            </button>
+          </div>
         ) : viewMode === 'grid' ? (
           <div className="grid">
             {items.map((item) => (
               <article key={item.id} className="card" onClick={() => setSelectedItem(item)}>
                 <div className="cover-box">
-                  {item.cover_url ? <img src={item.cover_url} alt={item.title} loading="lazy" /> : <span>{item.title}</span>}
+                  {item.cover_url ? (
+                    <img src={item.cover_url} alt={item.title} loading="lazy" />
+                  ) : (
+                    <div className="cover-placeholder">
+                      <span className="cover-placeholder-title">{item.title}</span>
+                      <span className="cover-placeholder-author">
+                        {item.book?.authors?.join(', ') || 'Unbekannter Autor'}
+                      </span>
+                    </div>
+                  )}
+                  {item.my_state && item.my_state.rating > 0 && (
+                    <span className="rating-float">★ {item.my_state.rating}</span>
+                  )}
                 </div>
                 <div className="card-body">
                   <div className="card-title">{item.title}</div>
                   <div className="card-meta">{item.book?.authors?.join(', ') || 'Unbekannter Autor'}</div>
                   <div className="badges">
                     {item.location_name && <span className="badge">{item.location_name}</span>}
-                    <span className="badge">{item.owner_name || 'Gemeinsam'}</span>
+                    <span className="badge badge-accent">{item.owner_name || 'Gemeinsam'}</span>
                     {item.status !== 'owned' && <span className="badge">{STATUS_LABELS[item.status]}</span>}
                     {item.my_state?.progress_status && item.my_state.progress_status !== 'unread' && (
                       <span className="badge">{PROGRESS_LABELS[item.my_state.progress_status]}</span>
@@ -220,30 +259,32 @@ export default function App() {
             ))}
           </div>
         ) : (
-          <table className="list-table">
-            <thead>
-              <tr>
-                <th>Titel</th>
-                <th>Autor</th>
-                <th>Regal</th>
-                <th>Eigentümer</th>
-                <th>Status</th>
-                <th>Lesestatus</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id} onClick={() => setSelectedItem(item)}>
-                  <td>{item.title}</td>
-                  <td>{item.book?.authors?.join(', ')}</td>
-                  <td>{item.location_name || '—'}</td>
-                  <td>{item.owner_name || 'Gemeinsam'}</td>
-                  <td>{STATUS_LABELS[item.status]}</td>
-                  <td>{PROGRESS_LABELS[item.my_state?.progress_status ?? 'unread']}</td>
+          <div className="list-wrap">
+            <table className="list-table">
+              <thead>
+                <tr>
+                  <th>Titel</th>
+                  <th>Autor</th>
+                  <th>Regal</th>
+                  <th>Eigentümer</th>
+                  <th>Status</th>
+                  <th>Lesestatus</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id} onClick={() => setSelectedItem(item)}>
+                    <td>{item.title}</td>
+                    <td>{item.book?.authors?.join(', ')}</td>
+                    <td>{item.location_name || '—'}</td>
+                    <td>{item.owner_name || 'Gemeinsam'}</td>
+                    <td>{STATUS_LABELS[item.status]}</td>
+                    <td>{PROGRESS_LABELS[item.my_state?.progress_status ?? 'unread']}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </main>
 
@@ -251,6 +292,7 @@ export default function App() {
         <BookFormModal
           users={users}
           locations={locations}
+          knownAuthors={authors}
           onClose={() => setShowAdd(false)}
           onSaved={async () => {
             setShowAdd(false);
@@ -264,6 +306,7 @@ export default function App() {
           item={selectedItem}
           users={users}
           locations={locations}
+          knownAuthors={authors}
           onClose={() => setSelectedItem(null)}
           onChanged={async () => {
             setSelectedItem(null);
@@ -277,9 +320,12 @@ export default function App() {
           currentUser={user}
           users={users}
           locations={locations}
+          authors={authors}
           tags={tags}
           onClose={() => setShowSettings(false)}
-          onRefresh={loadMetadata}
+          onRefresh={async () => {
+            await Promise.all([loadMetadata(), loadItems()]);
+          }}
         />
       )}
     </div>
@@ -313,12 +359,15 @@ function AuthScreen({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: (
   return (
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit}>
-        <h2>{mode === 'setup' ? '📚 agLibrarian einrichten' : '📚 agLibrarian Login'}</h2>
-        <p className="muted">
-          {mode === 'setup'
-            ? 'Erstelle den ersten Admin-Benutzer für eure gemeinsame Bibliothek.'
-            : 'Melde dich an, um eure Bibliothek zu durchsuchen und zu pflegen.'}
-        </p>
+        <div className="auth-hero">
+          <img className="auth-hero-icon" src="/librarian-icon.png" alt="The Librarian" />
+          <h2>{mode === 'setup' ? 'The Librarian einrichten' : 'The Librarian'}</h2>
+          <p className="muted">
+            {mode === 'setup'
+              ? 'Erstelle den ersten Admin-Benutzer für eure gemeinsame Bibliothek.'
+              : 'Ook! Melde dich an, um eure Bibliothek zu durchsuchen.'}
+          </p>
+        </div>
         <div className="field">
           <label>Benutzername</label>
           <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} required />
@@ -342,16 +391,130 @@ function AuthScreen({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: (
   );
 }
 
+function AuthorPicker({
+  selected,
+  knownAuthors,
+  onChange,
+}: {
+  selected: string[];
+  knownAuthors: Author[];
+  onChange: (next: string[]) => void;
+}) {
+  const [input, setInput] = useState('');
+  const [open, setOpen] = useState(false);
+
+  const suggestions = useMemo(() => {
+    const q = input.trim().toLowerCase();
+    const chosen = new Set(selected.map((s) => s.toLowerCase()));
+    return knownAuthors
+      .filter((a) => !chosen.has(a.name.toLowerCase()) && (q === '' || a.name.toLowerCase().includes(q)))
+      .slice(0, 8);
+  }, [input, knownAuthors, selected]);
+
+  const exactMatch = useMemo(() => {
+    const q = input.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      selected.some((s) => s.toLowerCase() === q) ||
+      knownAuthors.some((a) => a.name.toLowerCase() === q)
+    );
+  }, [input, knownAuthors, selected]);
+
+  const addAuthor = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    if (!selected.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      onChange([...selected, clean]);
+    }
+    setInput('');
+    setOpen(false);
+  };
+
+  const removeAuthor = (name: string) => {
+    onChange(selected.filter((s) => s !== name));
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      if (input.trim()) {
+        addAuthor(input);
+      }
+    }
+  };
+
+  return (
+    <div className="author-picker">
+      {selected.length > 0 && (
+        <div className="chip-list">
+          {selected.map((name) => (
+            <span key={name} className="author-chip">
+              {name}
+              <button type="button" className="btn-icon-remove" onClick={() => removeAuthor(name)}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <input
+        className="input"
+        value={input}
+        placeholder="Bekannten Autor wählen oder neuen Namen eingeben…"
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 160)}
+        onChange={(e) => {
+          setInput(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      {open && (suggestions.length > 0 || !exactMatch) && (
+        <div className="autocomplete-menu">
+          {suggestions.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className="autocomplete-item"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                addAuthor(a.name);
+              }}
+            >
+              <span>{a.name}</span>
+              <span className="muted">{a.item_count ?? 0} Bücher</span>
+            </button>
+          ))}
+          {!exactMatch && input.trim() && (
+            <button
+              type="button"
+              className="autocomplete-item autocomplete-create"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                addAuthor(input);
+              }}
+            >
+              <span>+ „{input.trim()}“ als neuen Autor anlegen</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BookFormModal({
   initial,
   users,
   locations,
+  knownAuthors,
   onClose,
   onSaved,
 }: {
   initial?: MediaItem;
   users: User[];
   locations: Location[];
+  knownAuthors: Author[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -360,7 +523,7 @@ function BookFormModal({
   const [duplicates, setDuplicates] = useState<MediaItem[]>([]);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [subtitle, setSubtitle] = useState(initial?.subtitle ?? '');
-  const [authorsText, setAuthorsText] = useState(initial?.book?.authors?.join(', ') ?? '');
+  const [selectedAuthors, setSelectedAuthors] = useState<string[]>(initial?.book?.authors ?? []);
   const [publisher, setPublisher] = useState(initial?.book?.publisher ?? '');
   const [year, setYear] = useState(initial?.book?.published_year ? String(initial.book.published_year) : '');
   const [pages, setPages] = useState(initial?.book?.page_count ? String(initial.book.page_count) : '');
@@ -387,7 +550,7 @@ function BookFormModal({
       setDuplicates(existing_items);
       if (result.title) setTitle(result.title);
       if (result.subtitle) setSubtitle(result.subtitle);
-      if (result.authors?.length) setAuthorsText(result.authors.join(', '));
+      if (result.authors?.length) setSelectedAuthors(result.authors);
       if (result.publisher) setPublisher(result.publisher);
       if (result.published_year) setYear(String(result.published_year));
       if (result.page_count) setPages(String(result.page_count));
@@ -409,6 +572,7 @@ function BookFormModal({
     setSaving(true);
     setError('');
     try {
+      const cleanIsbn = isbnQuery.replace(/[^0-9X]/gi, '');
       const payload: CreateItemPayload = {
         media_type: 'book',
         title,
@@ -427,12 +591,9 @@ function BookFormModal({
           .filter(Boolean),
         book: {
           ...emptyBook(),
-          authors: authorsText
-            .split(',')
-            .map((a) => a.trim())
-            .filter(Boolean),
-          isbn13: isbnQuery.replace(/[^0-9X]/gi, '').length === 13 ? isbnQuery : initial?.book?.isbn13 ?? '',
-          isbn10: isbnQuery.replace(/[^0-9X]/gi, '').length === 10 ? isbnQuery : initial?.book?.isbn10 ?? '',
+          authors: selectedAuthors,
+          isbn13: cleanIsbn.length === 13 ? cleanIsbn : initial?.book?.isbn13 ?? '',
+          isbn10: cleanIsbn.length === 10 ? cleanIsbn : initial?.book?.isbn10 ?? '',
           publisher,
           published_year: parseInt(year, 10) || 0,
           page_count: parseInt(pages, 10) || 0,
@@ -466,7 +627,8 @@ function BookFormModal({
         </div>
 
         {!initial && (
-          <div className="row" style={{ marginBottom: '0.9rem' }}>
+          <div className="lookup-preview-row">
+            {coverUrl && <img className="lookup-thumb" src={coverUrl} alt="Cover Vorschau" />}
             <input
               className="input"
               placeholder="ISBN-13 oder ISBN-10 eingeben…"
@@ -481,7 +643,7 @@ function BookFormModal({
 
         {duplicates.length > 0 && (
           <div className="alert-warn">
-            Achtung: Diese ISBN ist bereits {duplicates.length}× in eurer Bibliothek vorhanden (
+            Achtung: Diese ISBN ist bereits {duplicates.length}× vorhanden (
             {duplicates.map((d) => `${d.title} – ${d.location_name || 'Ohne Regal'}`).join(', ')}).
           </div>
         )}
@@ -496,8 +658,8 @@ function BookFormModal({
             <input className="input" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
           </div>
           <div className="field field-full">
-            <label>Autoren (kommagetrennt)</label>
-            <input className="input" value={authorsText} onChange={(e) => setAuthorsText(e.target.value)} />
+            <label>Autoren</label>
+            <AuthorPicker selected={selectedAuthors} knownAuthors={knownAuthors} onChange={setSelectedAuthors} />
           </div>
           <div className="field">
             <label>Regal / Standort</label>
@@ -563,7 +725,7 @@ function BookFormModal({
           </div>
           <div className="field field-full">
             <label>Tags (kommagetrennt)</label>
-            <input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="z. B. Sci-Fi, Favorit" />
+            <input className="input" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="z. B. Fantasy, Scheibenwelt" />
           </div>
           <div className="field field-full">
             <label>Klappentext</label>
@@ -589,29 +751,40 @@ function BookDetailModal({
   item,
   users,
   locations,
+  knownAuthors,
   onClose,
   onChanged,
 }: {
   item: MediaItem;
   users: User[];
   locations: Location[];
+  knownAuthors: Author[];
   onClose: () => void;
   onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fetchingCover, setFetchingCover] = useState(false);
+  const [coverMsg, setCoverMsg] = useState('');
   const [progress, setProgress] = useState<UserItemState['progress_status']>(item.my_state?.progress_status ?? 'unread');
   const [rating, setRating] = useState<number>(item.my_state?.rating ?? 0);
   const [personalNotes, setPersonalNotes] = useState<string>(item.my_state?.personal_notes ?? '');
-  const [msg, setMsg] = useState('');
 
   if (editing) {
-    return <BookFormModal initial={item} users={users} locations={locations} onClose={() => setEditing(false)} onSaved={onChanged} />;
+    return (
+      <BookFormModal
+        initial={item}
+        users={users}
+        locations={locations}
+        knownAuthors={knownAuthors}
+        onClose={() => setEditing(false)}
+        onSaved={onChanged}
+      />
+    );
   }
 
   const saveState = async () => {
     await api.updateState(item.id, { progress_status: progress, rating, personal_notes: personalNotes });
-    setMsg('Lesestatus gespeichert');
     onChanged();
   };
 
@@ -619,6 +792,19 @@ function BookDetailModal({
     if (!file) return;
     await api.uploadCover(item.id, file);
     onChanged();
+  };
+
+  const handleAutoFetchCover = async () => {
+    setFetchingCover(true);
+    setCoverMsg('');
+    try {
+      await api.fetchCover(item.id);
+      onChanged();
+    } catch (err) {
+      setCoverMsg(err instanceof Error ? err.message : 'Kein Cover gefunden');
+    } finally {
+      setFetchingCover(false);
+    }
   };
 
   return (
@@ -637,12 +823,25 @@ function BookDetailModal({
         </div>
 
         <div className="form-grid">
-          <div>
-            <div className="cover-box" style={{ maxWidth: 200 }}>
-              {item.cover_url ? <img src={item.cover_url} alt={item.title} /> : <span>Kein Cover</span>}
+          <div className="detail-cover-col">
+            <div className="detail-cover-frame">
+              <div className="cover-box">
+                {item.cover_url ? (
+                  <img src={item.cover_url} alt={item.title} />
+                ) : (
+                  <div className="cover-placeholder">
+                    <span className="cover-placeholder-title">{item.title}</span>
+                  </div>
+                )}
+              </div>
             </div>
-            <div style={{ marginTop: '0.6rem' }}>
-              <label className="btn" style={{ display: 'inline-block' }}>
+            <div className="row">
+              {item.barcode && (
+                <button className="btn btn-primary" onClick={handleAutoFetchCover} disabled={fetchingCover}>
+                  {fetchingCover ? 'Suche…' : 'Cover automatisch laden'}
+                </button>
+              )}
+              <label className="btn">
                 Cover hochladen
                 <input
                   type="file"
@@ -652,6 +851,7 @@ function BookDetailModal({
                 />
               </label>
             </div>
+            {coverMsg && <span className="alert-err">{coverMsg}</span>}
           </div>
 
           <div className="field">
@@ -666,7 +866,7 @@ function BookDetailModal({
             {item.tags.length > 0 && (
               <div className="badges">
                 {item.tags.map((t) => (
-                  <span key={t} className="badge">{t}</span>
+                  <span key={t} className="badge badge-accent">{t}</span>
                 ))}
               </div>
             )}
@@ -679,7 +879,7 @@ function BookDetailModal({
             </div>
           )}
 
-          <div className="field field-full" style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
+          <div className="field field-full section-divider">
             <label>Mein persönlicher Lesestatus & Bewertung</label>
             <div className="row">
               <select className="select" value={progress} onChange={(e) => setProgress(e.target.value as UserItemState['progress_status'])}>
@@ -704,10 +904,9 @@ function BookDetailModal({
               value={personalNotes}
               onChange={(e) => setPersonalNotes(e.target.value)}
             />
-            {msg && <span className="muted">{msg}</span>}
           </div>
 
-          <div className="field field-full" style={{ borderTop: '1px solid var(--border)', paddingTop: '0.8rem' }}>
+          <div className="field field-full section-divider">
             {!confirmDelete ? (
               <button className="btn btn-danger" onClick={() => setConfirmDelete(true)}>
                 Buch löschen
@@ -732,6 +931,7 @@ function SettingsModal({
   currentUser,
   users,
   locations,
+  authors,
   tags,
   onClose,
   onRefresh,
@@ -739,12 +939,14 @@ function SettingsModal({
   currentUser: User;
   users: User[];
   locations: Location[];
+  authors: Author[];
   tags: Tag[];
   onClose: () => void;
   onRefresh: () => Promise<void>;
 }) {
   const [locName, setLocName] = useState('');
   const [locDesc, setLocDesc] = useState('');
+  const [authorName, setAuthorName] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newDisplay, setNewDisplay] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -757,6 +959,18 @@ function SettingsModal({
       await api.createLocation(locName, locDesc);
       setLocName('');
       setLocDesc('');
+      await onRefresh();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Fehler');
+    }
+  };
+
+  const addAuthor = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      await api.createAuthor(authorName);
+      setAuthorName('');
       await onRefresh();
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : 'Fehler');
@@ -785,57 +999,85 @@ function SettingsModal({
           <button className="btn" onClick={onClose}>Schließen</button>
         </div>
 
-        {err && <div className="alert-err">{err}</div>}
+        {err && <div className="alert-err mb-sm">{err}</div>}
 
-        <h4>Regale / Standorte</h4>
-        <form className="row" onSubmit={addLocation} style={{ marginBottom: '0.7rem' }}>
-          <input className="input" placeholder="Neues Regal (z. B. Schlafzimmer)" value={locName} onChange={(e) => setLocName(e.target.value)} required />
-          <input className="input" placeholder="Beschreibung" value={locDesc} onChange={(e) => setLocDesc(e.target.value)} />
-          <button className="btn btn-primary" type="submit">Anlegen</button>
-        </form>
-        <div className="badges" style={{ marginBottom: '1rem' }}>
-          {locations.map((l) => (
-            <span key={l.id} className="badge">
-              {l.name} ({l.item_count ?? 0}){' '}
-              <button
-                type="button"
-                style={{ border: 'none', background: 'none', cursor: 'pointer' }}
-                onClick={async () => { await api.deleteLocation(l.id); await onRefresh(); }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
+        <div className="settings-section">
+          <h4>Regale / Standorte</h4>
+          <form className="row-nowrap mb-sm" onSubmit={addLocation}>
+            <input className="input" placeholder="Neues Regal (z. B. Schlafzimmer)" value={locName} onChange={(e) => setLocName(e.target.value)} required />
+            <input className="input" placeholder="Beschreibung" value={locDesc} onChange={(e) => setLocDesc(e.target.value)} />
+            <button className="btn btn-primary" type="submit">Anlegen</button>
+          </form>
+          <div className="badges">
+            {locations.map((l) => (
+              <span key={l.id} className="badge">
+                {l.name} ({l.item_count ?? 0})
+                <button
+                  type="button"
+                  className="btn-icon-remove"
+                  onClick={async () => { await api.deleteLocation(l.id); await onRefresh(); }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-section">
+          <h4>Autoren ({authors.length})</h4>
+          <form className="row-nowrap mb-sm" onSubmit={addAuthor}>
+            <input className="input" placeholder="Neuen Autor anlegen (z. B. Terry Pratchett)" value={authorName} onChange={(e) => setAuthorName(e.target.value)} required />
+            <button className="btn btn-primary" type="submit">Anlegen</button>
+          </form>
+          <div className="badges">
+            {authors.map((a) => (
+              <span key={a.id} className="badge">
+                {a.name} ({a.item_count ?? 0})
+                <button
+                  type="button"
+                  className="btn-icon-remove"
+                  onClick={async () => { await api.deleteAuthor(a.id); await onRefresh(); }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
         </div>
 
         {currentUser.is_admin && (
-          <>
+          <div className="settings-section">
             <h4>Benutzer ({users.length})</h4>
-            <div className="badges" style={{ marginBottom: '0.6rem' }}>
+            <div className="badges mb-sm">
               {users.map((u) => (
-                <span key={u.id} className="badge">{u.display_name} (@{u.username}){u.is_admin ? ' · Admin' : ''}</span>
+                <span key={u.id} className="badge badge-accent">{u.display_name} (@{u.username}){u.is_admin ? ' · Admin' : ''}</span>
               ))}
             </div>
-            <form className="form-grid" onSubmit={addUser} style={{ marginBottom: '1rem' }}>
+            <form className="form-grid" onSubmit={addUser}>
               <input className="input" placeholder="Benutzername" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} required />
               <input className="input" placeholder="Anzeigename" value={newDisplay} onChange={(e) => setNewDisplay(e.target.value)} />
               <input className="input" type="password" placeholder="Passwort (mind. 8 Zeichen)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={8} />
               <button className="btn btn-primary" type="submit">Benutzer hinzufügen</button>
             </form>
-          </>
+          </div>
         )}
 
-        <h4>Tags ({tags.length})</h4>
-        <div className="badges" style={{ marginBottom: '1rem' }}>
-          {tags.map((t) => (
-            <span key={t.id} className="badge">{t.name} ({t.item_count ?? 0})</span>
-          ))}
+        <div className="settings-section">
+          <h4>Tags ({tags.length})</h4>
+          <div className="badges">
+            {tags.map((t) => (
+              <span key={t.id} className="badge">{t.name} ({t.item_count ?? 0})</span>
+            ))}
+          </div>
         </div>
 
-        <h4>Export & Backup</h4>
-        <div className="row">
-          <a className="btn" href="/api/v1/export/json">JSON exportieren</a>
-          <a className="btn" href="/api/v1/export/csv">CSV exportieren</a>
+        <div className="settings-section">
+          <h4>Export & Backup</h4>
+          <div className="row">
+            <a className="btn" href="/api/v1/export/json">JSON exportieren</a>
+            <a className="btn" href="/api/v1/export/csv">CSV exportieren</a>
+          </div>
         </div>
       </div>
     </div>

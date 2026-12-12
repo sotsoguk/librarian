@@ -1,4 +1,5 @@
 import type {
+  Author,
   BookLookupResult,
   CreateItemPayload,
   Location,
@@ -148,6 +149,13 @@ export const api = {
     return res.cover_url;
   },
 
+  async fetchCover(id: string): Promise<string> {
+    const res = await request<{ cover_url: string }>(`/api/v1/items/${encodeURIComponent(id)}/cover/fetch`, {
+      method: 'POST',
+    });
+    return res.cover_url;
+  },
+
   async lookupISBN(isbn: string): Promise<{ result: BookLookupResult; existing_items: MediaItem[] }> {
     return request(`/api/v1/lookup/isbn/${encodeURIComponent(isbn.trim())}`);
   },
@@ -167,6 +175,23 @@ export const api = {
 
   async deleteLocation(id: string): Promise<void> {
     await request(`/api/v1/locations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async listAuthors(): Promise<Author[]> {
+    const res = await request<{ authors: Author[] }>('/api/v1/authors');
+    return res.authors;
+  },
+
+  async createAuthor(name: string): Promise<Author> {
+    const res = await request<{ author: Author }>('/api/v1/authors', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    return res.author;
+  },
+
+  async deleteAuthor(id: string): Promise<void> {
+    await request(`/api/v1/authors/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   async listTags(): Promise<Tag[]> {

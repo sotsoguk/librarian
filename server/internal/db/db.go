@@ -130,6 +130,20 @@ CREATE TABLE IF NOT EXISTS media_tags (
 	PRIMARY KEY (media_item_id, tag_id)
 );
 
+CREATE TABLE IF NOT EXISTS authors (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_authors (
+	media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+	author_id TEXT NOT NULL REFERENCES authors(id) ON DELETE CASCADE,
+	position INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (media_item_id, author_id)
+);
+CREATE INDEX IF NOT EXISTS idx_media_authors_author ON media_authors(author_id);
+
 CREATE TABLE IF NOT EXISTS user_item_states (
 	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,

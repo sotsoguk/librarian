@@ -52,7 +52,7 @@ func NewCoverStore(dir string) (*CoverStore, error) {
 // outside the web root with non-executable permissions, and returns the stored filename.
 // TODO(security): Malware scanning of uploaded images is omitted for this private LAN homelab tool.
 func (c *CoverStore) SaveBytes(data []byte) (string, error) {
-	if len(data) == 0 {
+	if len(data) < 512 {
 		return "", ErrUnsupportedImage
 	}
 	if len(data) > MaxCoverBytes {
@@ -64,12 +64,14 @@ func (c *CoverStore) SaveBytes(data []byte) (string, error) {
 	switch contentType {
 	case "image/jpeg":
 		ext = ".jpg"
-		if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width < 30 || cfg.Height < 30 {
 			return "", ErrUnsupportedImage
 		}
 	case "image/png":
 		ext = ".png"
-		if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width < 30 || cfg.Height < 30 {
 			return "", ErrUnsupportedImage
 		}
 	case "image/webp":
@@ -140,6 +142,35 @@ func (c *CoverStore) DownloadFromURL(ctx context.Context, rawURL string) (string
 		return "", err
 	}
 	return c.SaveBytes(data)
+}
+
+// FetchAutoCover tries the preferred URL first, then falls back to DNB MVB and Open Library
+// direct ISBN cover endpoints, rejecting tiny/placeholder images.
+func (c *CoverStore) FetchAutoCover(ctx context.Context, preferredURL, isbn string) (string, error) {
+	candidates := make([]string, 0, 4)
+	if strings.HasPrefix(preferredURL, "http://") || strings.HasPrefix(preferredURL, "https://") {
+		candidates = append(candidates, preferredURL)
+	}
+	cleanISBN := normalizeBarcode(isbn)
+	if len(cleanISBN) == 13 || len(cleanISBN) == 10 {
+		candidates = append(candidates,
+			"https://portal.dnb.de/opac/mvb/cover?isbn="+cleanISBN,
+			"https://covers.openlibrary.org/b/isbn/"+cleanISBN+"-L.jpg?default=false",
+		)
+	}
+
+	var lastErr error
+	for _, cand := range candidates {
+		saved, err := c.DownloadFromURL(ctx, cand)
+		if err == nil && saved != "" {
+			return saved, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no cover candidate available")
+	}
+	return "", lastErr
 }
 
 // ResolvePath strictly confines access to the covers directory.

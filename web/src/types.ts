@@ -63,6 +63,13 @@ export interface Tag {
   item_count?: number;
 }
 
+export interface Author {
+  id: string;
+  name: string;
+  item_count?: number;
+  created_at?: string;
+}
+
 export interface BookLookupResult {
   isbn10: string;
   isbn13: string;

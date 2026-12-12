@@ -60,6 +60,13 @@ type Tag struct {
 	ItemCount int    `json:"item_count,omitempty"`
 }
 
+type Author struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ItemCount int    `json:"item_count,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+}
+
 type CreateItemInput struct {
 	MediaType     string       `json:"media_type"`
 	Title         string       `json:"title"`
@@ -83,6 +90,7 @@ type ListFilter struct {
 	LocationID     string
 	Status         string
 	Tag            string
+	Author         string
 	ProgressStatus string
 	Barcode        string
 	SortBy         string // updated_desc, title_asc, author_asc, year_desc
@@ -96,4 +104,5 @@ type SyncResponse struct {
 	DeletedIDs []string     `json:"deleted_ids"`
 	Locations  []Location   `json:"locations"`
 	Tags       []Tag        `json:"tags"`
+	Authors    []Author     `json:"authors"`
 }
