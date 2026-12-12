@@ -4,9 +4,8 @@ services:
     container_name: aglibrarian
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "8088:8080"
     volumes:
-      # Auf Unraid z. B.: /mnt/user/appdata/aglibrarian:/data
       - ./data:/data
     environment:
       LISTEN_ADDR: ":8080"
