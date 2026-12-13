@@ -69,6 +69,7 @@ data class LibraryUiState(
     val serverUrl: String = "",
     val currentUserName: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val accentColor: AccentColor = AccentColor.AMBER,
     val items: List<MediaItemDto> = emptyList(),
     val locations: List<LocationDto> = emptyList(),
     val users: List<UserDto> = emptyList(),
@@ -105,6 +106,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 serverUrl = cache.serverUrl,
                 currentUserName = cache.currentUserName,
                 themeMode = cache.themeMode,
+                accentColor = cache.accentColor,
                 items = snap.items,
                 locations = snap.locations,
                 users = snap.users,
@@ -120,6 +122,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun setThemeMode(mode: ThemeMode) {
         cache.themeMode = mode
         _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setAccentColor(color: AccentColor) {
+        cache.accentColor = color
+        _uiState.update { it.copy(accentColor = color) }
     }
 
     fun setQuery(q: String) = _uiState.update { it.copy(query = q) }
