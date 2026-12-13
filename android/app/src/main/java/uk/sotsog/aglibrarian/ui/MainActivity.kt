@@ -12,10 +12,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
@@ -27,15 +32,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import uk.sotsog.aglibrarian.R
@@ -45,6 +59,7 @@ import uk.sotsog.aglibrarian.data.ThemeMode
 import uk.sotsog.aglibrarian.ui.scanner.BarcodeScannerScreen
 import uk.sotsog.aglibrarian.ui.theme.AgLibrarianTheme
 import uk.sotsog.aglibrarian.ui.theme.swatchColor
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,26 +86,29 @@ class MainActivity : ComponentActivity() {
 private fun AmbientGlassBackdrop(content: @Composable BoxScope.() -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val bg = MaterialTheme.colorScheme.background
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bg)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(120f, 180f),
-                    radius = 900f
+    // Provide theme onBackground contentColor at the root so Dark Mode text never falls back to Black!
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bg)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(120f, 180f),
+                        radius = 900f
+                    )
                 )
-            )
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF6366F1).copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(1050f, 1600f),
-                    radius = 950f
-                )
-            ),
-        content = content
-    )
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF6366F1).copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(1050f, 1600f),
+                        radius = 950f
+                    )
+                ),
+            content = content
+        )
+    }
 }
 
 private enum class AppTab(val label: String) {
@@ -110,6 +128,13 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
     val context = LocalContext.current
     val imageLoader = remember { vm.api.buildImageLoader(context) }
 
+    // Keep selectedBook in sync after updates/deletes
+    LaunchedEffect(state.items) {
+        selectedBook?.let { sel ->
+            selectedBook = state.items.firstOrNull { it.id == sel.id }
+        }
+    }
+
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbarHostState.showSnackbar(it)
@@ -120,16 +145,38 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
     val tabContent: @Composable (Modifier) -> Unit = { mod ->
         Box(mod.fillMaxSize()) {
             when (currentTab) {
-                AppTab.LIBRARY -> LibraryScreen(
-                    state = state,
-                    resolveUrl = vm.api::resolveUrl,
-                    imageLoader = imageLoader,
-                    onQueryChange = vm::setQuery,
-                    onOwnerFilter = vm::setOwnerFilter,
-                    onLocationFilter = vm::setLocationFilter,
-                    onSync = { vm.syncNow(full = false) },
-                    onSelectBook = { selectedBook = it }
-                )
+                AppTab.LIBRARY -> if (isTablet) {
+                    TabletLibraryScreen(
+                        state = state,
+                        selectedBook = selectedBook ?: state.filteredItems.firstOrNull(),
+                        resolveUrl = vm.api::resolveUrl,
+                        imageLoader = imageLoader,
+                        onQueryChange = vm::setQuery,
+                        onOwnerFilter = vm::setOwnerFilter,
+                        onLocationFilter = vm::setLocationFilter,
+                        onSync = { vm.syncNow(full = false) },
+                        onSelectBook = { selectedBook = it },
+                        onFetchCover = { vm.fetchCoverForItem(it.id) },
+                        onDelete = {
+                            vm.deleteItem(it.id)
+                            selectedBook = null
+                        },
+                        onUpdateState = { item, prog, rating ->
+                            vm.updateReadingState(item.id, prog, rating)
+                        }
+                    )
+                } else {
+                    PhoneLibraryScreen(
+                        state = state,
+                        resolveUrl = vm.api::resolveUrl,
+                        imageLoader = imageLoader,
+                        onQueryChange = vm::setQuery,
+                        onOwnerFilter = vm::setOwnerFilter,
+                        onLocationFilter = vm::setLocationFilter,
+                        onSync = { vm.syncNow(full = false) },
+                        onSelectBook = { selectedBook = it }
+                    )
+                }
                 AppTab.SCANNER -> BarcodeScannerScreen(
                     state = state,
                     onToggleBatch = vm::setBatchMode,
@@ -150,6 +197,7 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -158,7 +206,11 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
         },
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Image(
@@ -166,9 +218,9 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
                             contentDescription = "The Librarian",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                         )
                         Column {
                             Text("The Librarian", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -193,16 +245,55 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
     ) { padding ->
         Box(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize()) {
             if (isTablet) {
-                Row(Modifier.fillMaxSize()) {
-                    NavigationRail(containerColor = Color.Transparent) {
-                        AppTab.entries.forEach { tab ->
-                            NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { TabIcon(tab) }
-                            )
+                Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Floating Glass Icon-Only Navigation Rail on Tablet
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shadowElevation = 8.dp
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AppTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .clickable { currentTab = tab }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) { TabIcon(tab) }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (currentTab == AppTab.LIBRARY) {
+                            FloatingActionButton(
+                                onClick = { showManualAdd = true },
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Buch hinzufügen")
+                            }
                         }
                     }
+
                     tabContent(Modifier.weight(1f))
                 }
             } else {
@@ -219,7 +310,8 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         shadowElevation = 10.dp
                     ) {
@@ -283,25 +375,28 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
         )
     }
 
-    selectedBook?.let { book ->
-        BookDetailDialog(
-            item = book,
-            resolveUrl = vm.api::resolveUrl,
-            imageLoader = imageLoader,
-            onDismiss = { selectedBook = null },
-            onFetchCover = {
-                vm.fetchCoverForItem(book.id)
-                selectedBook = null
-            },
-            onDelete = {
-                vm.deleteItem(book.id)
-                selectedBook = null
-            },
-            onUpdateState = { progress, rating ->
-                vm.updateReadingState(book.id, progress, rating)
-                selectedBook = null
-            }
-        )
+    // Detail dialog only on Phone (Tablet shows persistent split detail pane!)
+    if (!isTablet) {
+        selectedBook?.let { book ->
+            BookDetailDialog(
+                item = book,
+                resolveUrl = vm.api::resolveUrl,
+                imageLoader = imageLoader,
+                onDismiss = { selectedBook = null },
+                onFetchCover = {
+                    vm.fetchCoverForItem(book.id)
+                    selectedBook = null
+                },
+                onDelete = {
+                    vm.deleteItem(book.id)
+                    selectedBook = null
+                },
+                onUpdateState = { progress, rating ->
+                    vm.updateReadingState(book.id, progress, rating)
+                    selectedBook = null
+                }
+            )
+        }
     }
 }
 
@@ -314,6 +409,562 @@ private fun TabIcon(tab: AppTab) {
     }
 }
 
+// Compact Search + 1-row Dropdown Filter Bar
+@Composable
+private fun CompactSearchAndFilterBar(
+    state: LibraryUiState,
+    onQueryChange: (String) -> Unit,
+    onOwnerFilter: (String) -> Unit,
+    onLocationFilter: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Slim 44.dp Glass Search Pill
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (state.query.isEmpty()) {
+                        Text(
+                            "Suche Titel, Autor, ISBN, Reihe…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    BasicTextField(
+                        value = state.query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (state.query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Leeren",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Single ultra-compact filter row (Owner dropdown + Location dropdown + clear)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            var ownerMenu by remember { mutableStateOf(false) }
+            val ownerText = when (state.ownerFilter) {
+                "" -> "Besitzer: Alle"
+                "shared" -> "Gemeinsam"
+                else -> state.users.firstOrNull { it.id == state.ownerFilter }?.displayName ?: "Besitzer"
+            }
+            Box {
+                FilterChip(
+                    selected = state.ownerFilter.isNotEmpty(),
+                    onClick = { ownerMenu = true },
+                    shape = CircleShape,
+                    modifier = Modifier.height(32.dp),
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(ownerText, style = MaterialTheme.typography.labelMedium) }
+                )
+                DropdownMenu(expanded = ownerMenu, onDismissRequest = { ownerMenu = false }) {
+                    DropdownMenuItem(text = { Text("Alle Besitzer") }, onClick = { onOwnerFilter(""); ownerMenu = false })
+                    DropdownMenuItem(text = { Text("Gemeinsam") }, onClick = { onOwnerFilter("shared"); ownerMenu = false })
+                    state.users.forEach { u ->
+                        DropdownMenuItem(text = { Text(u.displayName) }, onClick = { onOwnerFilter(u.id); ownerMenu = false })
+                    }
+                }
+            }
+
+            if (state.locations.isNotEmpty()) {
+                var locMenu by remember { mutableStateOf(false) }
+                val locText = state.locations.firstOrNull { it.id == state.locationFilter }?.name ?: "Regal: Alle"
+                Box {
+                    FilterChip(
+                        selected = state.locationFilter.isNotEmpty(),
+                        onClick = { locMenu = true },
+                        shape = CircleShape,
+                        modifier = Modifier.height(32.dp),
+                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(locText, style = MaterialTheme.typography.labelMedium) }
+                    )
+                    DropdownMenu(expanded = locMenu, onDismissRequest = { locMenu = false }) {
+                        DropdownMenuItem(text = { Text("Alle Regale") }, onClick = { onLocationFilter(""); locMenu = false })
+                        state.locations.forEach { loc ->
+                            DropdownMenuItem(text = { Text(loc.name) }, onClick = { onLocationFilter(loc.id); locMenu = false })
+                        }
+                    }
+                }
+            }
+
+            if (state.ownerFilter.isNotEmpty() || state.locationFilter.isNotEmpty()) {
+                AssistChip(
+                    onClick = { onOwnerFilter(""); onLocationFilter("") },
+                    shape = CircleShape,
+                    modifier = Modifier.height(32.dp),
+                    label = { Text("Reset", style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+        }
+    }
+}
+
+// Phone Library with Smooth Collapsing Search/Filter Header
+@Composable
+private fun PhoneLibraryScreen(
+    state: LibraryUiState,
+    resolveUrl: (String) -> String,
+    imageLoader: ImageLoader,
+    onQueryChange: (String) -> Unit,
+    onOwnerFilter: (String) -> Unit,
+    onLocationFilter: (String) -> Unit,
+    onSync: () -> Unit,
+    onSelectBook: (MediaItemDto) -> Unit
+) {
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableFloatStateOf(with(density) { 92.dp.toPx() }) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val delta = available.y
+                val next = (headerOffsetPx + delta).coerceIn(-headerHeightPx, 0f)
+                headerOffsetPx = next
+                return Offset.Zero
+            }
+        }
+    }
+
+    val headerHeightDp = with(density) { headerHeightPx.toDp() }
+    val collapseFraction = if (headerHeightPx > 0f) (1f + headerOffsetPx / headerHeightPx).coerceIn(0f, 1f) else 1f
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
+        val list = state.filteredItems
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(top = headerHeightDp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Keine Bücher gefunden")
+                    Spacer(Modifier.height(8.dp))
+                    FilledTonalButton(onClick = onSync) { Text("Neu synchronisieren") }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = headerHeightDp + 6.dp, bottom = 104.dp)
+            ) {
+                items(list, key = { it.id }) { item ->
+                    BookListCard(
+                        item = item,
+                        selected = false,
+                        resolveUrl = resolveUrl,
+                        imageLoader = imageLoader,
+                        onClick = { onSelectBook(item) }
+                    )
+                }
+            }
+        }
+
+        // Collapsing Glass Search & Filter Header gliding smoothly over the list
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { headerHeightPx = it.height.toFloat() }
+                .offset { IntOffset(0, headerOffsetPx.roundToInt()) }
+                .graphicsLayer {
+                    alpha = 0.25f + 0.75f * collapseFraction
+                    scaleX = 0.96f + 0.04f * collapseFraction
+                    scaleY = 0.96f + 0.04f * collapseFraction
+                }
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            CompactSearchAndFilterBar(
+                state = state,
+                onQueryChange = onQueryChange,
+                onOwnerFilter = onOwnerFilter,
+                onLocationFilter = onLocationFilter
+            )
+            if (state.isSyncing) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).clip(CircleShape))
+            }
+        }
+    }
+}
+
+// Tablet Master-Detail Library Screen (2-Column Grid + Persistent Glass Detail Pane)
+@Composable
+private fun TabletLibraryScreen(
+    state: LibraryUiState,
+    selectedBook: MediaItemDto?,
+    resolveUrl: (String) -> String,
+    imageLoader: ImageLoader,
+    onQueryChange: (String) -> Unit,
+    onOwnerFilter: (String) -> Unit,
+    onLocationFilter: (String) -> Unit,
+    onSync: () -> Unit,
+    onSelectBook: (MediaItemDto) -> Unit,
+    onFetchCover: (MediaItemDto) -> Unit,
+    onDelete: (MediaItemDto) -> Unit,
+    onUpdateState: (MediaItemDto, String, Int) -> Unit
+) {
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Left Master Pane: Search/Filter + Responsive Cover Grid
+        Column(Modifier.weight(0.56f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CompactSearchAndFilterBar(
+                state = state,
+                onQueryChange = onQueryChange,
+                onOwnerFilter = onOwnerFilter,
+                onLocationFilter = onLocationFilter
+            )
+            if (state.isSyncing) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+            }
+
+            val list = state.filteredItems
+            if (list.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Keine Bücher gefunden")
+                        Spacer(Modifier.height(8.dp))
+                        FilledTonalButton(onClick = onSync) { Text("Neu synchronisieren") }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 155.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(list, key = { it.id }) { item ->
+                        val isSelected = selectedBook?.id == item.id
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isSelected) 0.92f else 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onSelectBook(item) }
+                        ) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(175.dp)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (item.coverUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(LocalContext.current)
+                                                .data(resolveUrl(item.coverUrl))
+                                                .crossfade(true)
+                                                .build(),
+                                            imageLoader = imageLoader,
+                                            contentDescription = item.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.MenuBook,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                }
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                    val authors = item.book?.authors?.joinToString(", ").orEmpty()
+                                    if (authors.isNotBlank()) {
+                                        Text(authors, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    Text(
+                                        item.locationName.ifBlank { item.ownerName.ifBlank { "Gemeinsam" } },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right Detail Pane: Persistent Glass Book Inspector
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.weight(0.44f).fillMaxHeight().padding(bottom = 12.dp)
+        ) {
+            if (selectedBook == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Wähle ein Buch aus der Bibliothek", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                TabletBookDetailPane(
+                    item = selectedBook,
+                    resolveUrl = resolveUrl,
+                    imageLoader = imageLoader,
+                    onFetchCover = { onFetchCover(selectedBook) },
+                    onDelete = { onDelete(selectedBook) },
+                    onUpdateState = { prog, rating -> onUpdateState(selectedBook, prog, rating) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabletBookDetailPane(
+    item: MediaItemDto,
+    resolveUrl: (String) -> String,
+    imageLoader: ImageLoader,
+    onFetchCover: () -> Unit,
+    onDelete: () -> Unit,
+    onUpdateState: (String, Int) -> Unit
+) {
+    var progress by remember(item.id, item.myState) { mutableStateOf(item.myState?.progressStatus ?: "unread") }
+    var rating by remember(item.id, item.myState) { mutableIntStateOf(item.myState?.rating ?: 0) }
+    var confirmDelete by remember(item.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (item.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(resolveUrl(item.coverUrl))
+                        .crossfade(true)
+                        .build(),
+                    imageLoader = imageLoader,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = 104.dp, height = 156.dp).clip(RoundedCornerShape(14.dp))
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(width = 104.dp, height = 156.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(36.dp))
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                item.book?.authors?.takeIf { it.isNotEmpty() }?.let {
+                    Text(it.joinToString(", "), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("Regal: ${item.locationName.ifBlank { "Kein Regal" }}", style = MaterialTheme.typography.bodyMedium)
+                Text("Eigentümer: ${item.ownerName.ifBlank { "Gemeinsam" }}", style = MaterialTheme.typography.bodyMedium)
+                if (item.barcode.isNotBlank()) {
+                    Text("ISBN: ${item.barcode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        if (item.barcode.isNotBlank()) {
+            FilledTonalButton(onClick = onFetchCover, shape = CircleShape) {
+                Text("Cover automatisch laden")
+            }
+        }
+
+        item.book?.description?.takeIf { it.isNotBlank() }?.let {
+            Text("Klappentext", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(it, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+        Text("Mein Lesestatus & Bewertung", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("unread" to "Ungelesen", "reading" to "Lese", "finished" to "Gelesen").forEach { (key, label) ->
+                FilterChip(selected = progress == key, onClick = { progress = key }, shape = CircleShape, label = { Text(label) })
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            (1..5).forEach { star ->
+                IconButton(onClick = { rating = star }) {
+                    Icon(
+                        if (star <= rating) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = "$star Sterne",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = { onUpdateState(progress, rating) }, shape = CircleShape) {
+                Text("Speichern")
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+        if (!confirmDelete) {
+            TextButton(onClick = { confirmDelete = true }) {
+                Text("Buch löschen", color = MaterialTheme.colorScheme.error)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Endgültig löschen") }
+                TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookListCard(
+    item: MediaItemDto,
+    selected: Boolean,
+    resolveUrl: (String) -> String,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (selected) 0.92f else 0.76f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (item.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(resolveUrl(item.coverUrl))
+                        .crossfade(true)
+                        .build(),
+                    imageLoader = imageLoader,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 56.dp, height = 84.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(width = 56.dp, height = 84.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2
+                )
+                val authors = item.book?.authors?.joinToString(", ").orEmpty()
+                if (authors.isNotBlank()) {
+                    Text(authors, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (item.locationName.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            Text(
+                                item.locationName,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ) {
+                        Text(
+                            item.ownerName.ifBlank { "Gemeinsam" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    item.myState?.rating?.takeIf { it > 0 }?.let { r ->
+                        Text("★ $r", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LoginScreen(state: LibraryUiState, onLogin: (String, String, String) -> Unit) {
     var serverUrl by remember { mutableStateOf(state.serverUrl.ifBlank { "http://192.168.1.159:8088" }) }
@@ -323,10 +974,11 @@ private fun LoginScreen(state: LibraryUiState, onLogin: (String, String, String)
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.84f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             shadowElevation = 12.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -387,191 +1039,6 @@ private fun LoginScreen(state: LibraryUiState, onLogin: (String, String, String)
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
                     Text(if (state.isSyncing) "Verbinde…" else "Anmelden")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryScreen(
-    state: LibraryUiState,
-    resolveUrl: (String) -> String,
-    imageLoader: coil.ImageLoader,
-    onQueryChange: (String) -> Unit,
-    onOwnerFilter: (String) -> Unit,
-    onLocationFilter: (String) -> Unit,
-    onSync: () -> Unit,
-    onSelectBook: (MediaItemDto) -> Unit
-) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        // Floating Pill Search Bar
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)
-        ) {
-            TextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                placeholder = { Text("Suche Titel, Autor, ISBN, Reihe…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Leeren")
-                        }
-                    }
-                },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = state.ownerFilter == "",
-                onClick = { onOwnerFilter("") },
-                shape = CircleShape,
-                label = { Text("Alle (${state.items.size})") }
-            )
-            FilterChip(
-                selected = state.ownerFilter == "shared",
-                onClick = { onOwnerFilter("shared") },
-                shape = CircleShape,
-                label = { Text("Gemeinsam") }
-            )
-            state.users.forEach { u ->
-                FilterChip(
-                    selected = state.ownerFilter == u.id,
-                    onClick = { onOwnerFilter(u.id) },
-                    shape = CircleShape,
-                    label = { Text(u.displayName) }
-                )
-            }
-        }
-
-        if (state.locations.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = state.locationFilter == "",
-                    onClick = { onLocationFilter("") },
-                    shape = CircleShape,
-                    label = { Text("Alle Regale") }
-                )
-                state.locations.forEach { loc ->
-                    FilterChip(
-                        selected = state.locationFilter == loc.id,
-                        onClick = { onLocationFilter(if (state.locationFilter == loc.id) "" else loc.id) },
-                        shape = CircleShape,
-                        label = { Text(loc.name) }
-                    )
-                }
-            }
-        }
-
-        if (state.isSyncing) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(CircleShape))
-        }
-
-        val list = state.filteredItems
-        if (list.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Keine Bücher gefunden")
-                    Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(onClick = onSync) { Text("Neu synchronisieren") }
-                }
-            }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 104.dp)
-            ) {
-                items(list, key = { it.id }) { item ->
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.74f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { onSelectBook(item) }
-                    ) {
-                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (item.coverUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(resolveUrl(item.coverUrl))
-                                        .crossfade(true)
-                                        .build(),
-                                    imageLoader = imageLoader,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 58.dp, height = 86.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(width = 58.dp, height = 86.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.MenuBook,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                val authors = item.book?.authors?.joinToString(", ").orEmpty()
-                                if (authors.isNotBlank()) {
-                                    Text(authors, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (item.locationName.isNotBlank()) {
-                                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) {
-                                            Text(
-                                                item.locationName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                                        Text(
-                                            item.ownerName.ifBlank { "Gemeinsam" },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    item.myState?.rating?.takeIf { it > 0 }?.let { r ->
-                                        Text("★ $r", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -655,7 +1122,6 @@ private fun AddScannedBookDialog(
 ) {
     var title by remember { mutableStateOf(draft.lookup.title) }
     var authors by remember { mutableStateOf(draft.lookup.authors.joinToString(", ")) }
-    // Uses the persistent scanner location & owner selection!
     var locationId by remember { mutableStateOf<String?>(state.batchLocationId ?: state.locations.firstOrNull()?.id) }
     var ownerId by remember { mutableStateOf<String?>(state.batchOwnerId) }
 
@@ -707,7 +1173,7 @@ private fun AddScannedBookDialog(
 private fun BookDetailDialog(
     item: MediaItemDto,
     resolveUrl: (String) -> String,
-    imageLoader: coil.ImageLoader,
+    imageLoader: ImageLoader,
     onDismiss: () -> Unit,
     onFetchCover: () -> Unit,
     onDelete: () -> Unit,
@@ -801,12 +1267,14 @@ private fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -826,7 +1294,8 @@ private fun SettingsScreen(
 
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -892,5 +1361,6 @@ private fun SettingsScreen(
         ) {
             Text("Abmelden")
         }
+        Spacer(Modifier.height(84.dp))
     }
 }
