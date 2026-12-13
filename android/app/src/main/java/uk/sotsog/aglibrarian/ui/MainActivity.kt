@@ -4,25 +4,32 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import uk.sotsog.aglibrarian.R
 import uk.sotsog.aglibrarian.data.MediaItemDto
 import uk.sotsog.aglibrarian.data.ThemeMode
 import uk.sotsog.aglibrarian.ui.scanner.BarcodeScannerScreen
@@ -58,6 +65,7 @@ private enum class AppTab(val label: String) {
 private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
     var currentTab by remember { mutableStateOf(AppTab.LIBRARY) }
     var selectedBook by remember { mutableStateOf<MediaItemDto?>(null) }
+    var showManualAdd by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val isTablet = LocalConfiguration.current.screenWidthDp >= 600
     val context = LocalContext.current
@@ -104,7 +112,17 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("agLibrarian") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Image(
+                            painter = painterResource(R.drawable.librarian_logo),
+                            contentDescription = "The Librarian",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Text("The Librarian")
+                    }
+                },
                 actions = {
                     if (state.isOffline) {
                         AssistChip(onClick = { vm.syncNow() }, label = { Text("Offline") })
@@ -114,6 +132,13 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
                     }
                 }
             )
+        },
+        floatingActionButton = {
+            if (currentTab == AppTab.LIBRARY) {
+                FloatingActionButton(onClick = { showManualAdd = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Buch hinzufügen")
+                }
+            }
         },
         bottomBar = {
             if (!isTablet) {
@@ -158,10 +183,31 @@ private fun MainScaffold(vm: LibraryViewModel, state: LibraryUiState) {
         )
     }
 
+    if (showManualAdd) {
+        ManualAddBookDialog(
+            state = state,
+            onDismiss = { showManualAdd = false },
+            onSave = { title, authors, isbn, locId, ownerId, tags ->
+                vm.createManualBook(title, authors, isbn, locId, ownerId, tags)
+                showManualAdd = false
+            }
+        )
+    }
+
     selectedBook?.let { book ->
         BookDetailDialog(
             item = book,
+            resolveUrl = vm.api::resolveUrl,
+            imageLoader = imageLoader,
             onDismiss = { selectedBook = null },
+            onFetchCover = {
+                vm.fetchCoverForItem(book.id)
+                selectedBook = null
+            },
+            onDelete = {
+                vm.deleteItem(book.id)
+                selectedBook = null
+            },
             onUpdateState = { progress, rating ->
                 vm.updateReadingState(book.id, progress, rating)
                 selectedBook = null
@@ -181,7 +227,7 @@ private fun TabIcon(tab: AppTab) {
 
 @Composable
 private fun LoginScreen(state: LibraryUiState, onLogin: (String, String, String) -> Unit) {
-    var serverUrl by remember { mutableStateOf(state.serverUrl.ifBlank { "http://192.168.1.159:8080" }) }
+    var serverUrl by remember { mutableStateOf(state.serverUrl.ifBlank { "http://192.168.1.159:8088" }) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -191,8 +237,15 @@ private fun LoginScreen(state: LibraryUiState, onLogin: (String, String, String)
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("agLibrarian", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(8.dp))
+            Image(
+                painter = painterResource(R.drawable.librarian_logo),
+                contentDescription = "The Librarian",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp))
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("The Librarian", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(4.dp))
             Text("Mit deinem Unraid-Server verbinden", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(20.dp))
 
@@ -258,7 +311,7 @@ private fun LibraryScreen(
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -271,12 +324,32 @@ private fun LibraryScreen(
                 onClick = { onOwnerFilter("shared") },
                 label = { Text("Gemeinsam") }
             )
-            state.users.take(2).forEach { u ->
+            state.users.forEach { u ->
                 FilterChip(
                     selected = state.ownerFilter == u.id,
                     onClick = { onOwnerFilter(u.id) },
                     label = { Text(u.displayName) }
                 )
+            }
+        }
+
+        if (state.locations.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = state.locationFilter == "",
+                    onClick = { onLocationFilter("") },
+                    label = { Text("Alle Regale") }
+                )
+                state.locations.forEach { loc ->
+                    FilterChip(
+                        selected = state.locationFilter == loc.id,
+                        onClick = { onLocationFilter(if (state.locationFilter == loc.id) "" else loc.id) },
+                        label = { Text(loc.name) }
+                    )
+                }
             }
         }
 
@@ -296,7 +369,7 @@ private fun LibraryScreen(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 24.dp)
+                contentPadding = PaddingValues(bottom = 88.dp)
             ) {
                 items(list, key = { it.id }) { item ->
                     Card(
@@ -312,7 +385,9 @@ private fun LibraryScreen(
                                     imageLoader = imageLoader,
                                     contentDescription = item.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(width = 56.dp, height = 84.dp)
+                                    modifier = Modifier
+                                        .size(width = 56.dp, height = 84.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                 )
                             }
                             Column(Modifier.weight(1f)) {
@@ -326,7 +401,7 @@ private fun LibraryScreen(
                                     listOfNotNull(
                                         item.locationName.ifBlank { null },
                                         item.ownerName.ifBlank { "Gemeinsam" },
-                                        item.myState?.progressStatus?.takeIf { it != "unread" }
+                                        item.myState?.rating?.takeIf { it > 0 }?.let { "★ $it" }
                                     ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -338,6 +413,74 @@ private fun LibraryScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ManualAddBookDialog(
+    state: LibraryUiState,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String?, String?, String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var authors by remember { mutableStateOf("") }
+    var isbn by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf("") }
+    var locationId by remember { mutableStateOf<String?>(state.locations.firstOrNull()?.id) }
+    var ownerId by remember { mutableStateOf<String?>(null) }
+
+    val matchingAuthors = remember(authors, state.authors) {
+        val current = authors.substringAfterLast(",").trim().lowercase()
+        if (current.isEmpty()) state.authors.take(5)
+        else state.authors.filter { it.name.lowercase().contains(current) }.take(5)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Buch hinzufügen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Titel *") }, singleLine = true)
+                OutlinedTextField(value = authors, onValueChange = { authors = it }, label = { Text("Autor(en)") }, singleLine = true)
+                if (matchingAuthors.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        matchingAuthors.forEach { a ->
+                            SuggestionChip(
+                                onClick = {
+                                    val prefix = authors.substringBeforeLast(",", missingDelimiterValue = "").trim()
+                                    authors = if (prefix.isEmpty() || !authors.contains(",")) a.name else "$prefix, ${a.name}"
+                                },
+                                label = { Text(a.name) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(value = isbn, onValueChange = { isbn = it }, label = { Text("ISBN (optional)") }, singleLine = true)
+                OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Tags (kommagetrennt)") }, singleLine = true)
+                if (state.locations.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.locations.forEach { loc ->
+                            FilterChip(selected = locationId == loc.id, onClick = { locationId = loc.id }, label = { Text(loc.name) })
+                        }
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = ownerId == null, onClick = { ownerId = null }, label = { Text("Gemeinsam") })
+                    state.users.forEach { u ->
+                        FilterChip(selected = ownerId == u.id, onClick = { ownerId = u.id }, label = { Text(u.displayName) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, authors, isbn, locationId, ownerId, tags) },
+                enabled = title.isNotBlank()
+            ) { Text("Speichern") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        }
+    )
 }
 
 @Composable
@@ -370,16 +513,15 @@ private fun AddScannedBookDialog(
                 OutlinedTextField(value = authors, onValueChange = { authors = it }, label = { Text("Autoren") }, singleLine = true)
 
                 if (state.locations.isNotEmpty()) {
-                    Text("Regal: ${state.locations.firstOrNull { it.id == locationId }?.name ?: "Keins"}", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        state.locations.take(3).forEach { loc ->
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.locations.forEach { loc ->
                             FilterChip(selected = locationId == loc.id, onClick = { locationId = loc.id }, label = { Text(loc.name) })
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = ownerId == null, onClick = { ownerId = null }, label = { Text("Gemeinsam") })
-                    state.users.take(2).forEach { u ->
+                    state.users.forEach { u ->
                         FilterChip(selected = ownerId == u.id, onClick = { ownerId = u.id }, label = { Text(u.displayName) })
                     }
                 }
@@ -400,33 +542,56 @@ private fun AddScannedBookDialog(
 @Composable
 private fun BookDetailDialog(
     item: MediaItemDto,
+    resolveUrl: (String) -> String,
+    imageLoader: coil.ImageLoader,
     onDismiss: () -> Unit,
+    onFetchCover: () -> Unit,
+    onDelete: () -> Unit,
     onUpdateState: (String, Int) -> Unit
 ) {
     var progress by remember { mutableStateOf(item.myState?.progressStatus ?: "unread") }
     var rating by remember { mutableIntStateOf(item.myState?.rating ?: 0) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(item.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                item.book?.authors?.takeIf { it.isNotEmpty() }?.let { Text("Autor: ${it.joinToString(", ")}") }
-                Text("Regal: ${item.locationName.ifBlank { "Kein Regal" }}")
-                Text("Eigentümer: ${item.ownerName.ifBlank { "Gemeinsam" }}")
-                if (item.barcode.isNotBlank()) Text("ISBN: ${item.barcode}")
-                item.book?.description?.takeIf { it.isNotBlank() }?.let {
-                    Spacer(Modifier.height(4.dp))
-                    Text(it.take(300), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (item.coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(resolveUrl(item.coverUrl))
+                                .crossfade(true)
+                                .build(),
+                            imageLoader = imageLoader,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(width = 72.dp, height = 108.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        item.book?.authors?.takeIf { it.isNotEmpty() }?.let { Text("Autor: ${it.joinToString(", ")}") }
+                        Text("Regal: ${item.locationName.ifBlank { "Kein Regal" }}")
+                        Text("Eigentümer: ${item.ownerName.ifBlank { "Gemeinsam" }}")
+                        if (item.barcode.isNotBlank()) Text("ISBN: ${item.barcode}", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
+                if (item.barcode.isNotBlank()) {
+                    OutlinedButton(onClick = onFetchCover) { Text("Cover automatisch laden") }
+                }
+                item.book?.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(it.take(260), style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(4.dp))
                 Text("Mein Lesestatus", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("unread" to "Ungelesen", "reading" to "Lese", "finished" to "Gelesen").forEach { (key, label) ->
                         FilterChip(selected = progress == key, onClick = { progress = key }, label = { Text(label) })
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     (1..5).forEach { star ->
                         IconButton(onClick = { rating = star }) {
                             Icon(
@@ -434,6 +599,19 @@ private fun BookDetailDialog(
                                 contentDescription = "$star Sterne"
                             )
                         }
+                    }
+                }
+                if (!confirmDelete) {
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text("Buch löschen", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) { Text("Endgültig löschen") }
+                        TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
                     }
                 }
             }
@@ -461,6 +639,7 @@ private fun SettingsScreen(
                 Text("Server: ${state.serverUrl}")
                 Text("Angemeldet als: ${state.currentUserName}")
                 Text("Bücher im Offline-Cache: ${state.items.size}")
+                Text("Bekannte Autoren: ${state.authors.size}")
                 Text("Letzter Sync: ${state.lastSyncAt.ifBlank { "Noch nie" }}")
                 Spacer(Modifier.height(6.dp))
                 Button(onClick = onSyncFull) { Text("Vollständig neu synchronisieren") }

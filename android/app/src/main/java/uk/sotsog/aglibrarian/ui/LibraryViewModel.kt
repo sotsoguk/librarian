@@ -72,6 +72,7 @@ data class LibraryUiState(
     val items: List<MediaItemDto> = emptyList(),
     val locations: List<LocationDto> = emptyList(),
     val users: List<UserDto> = emptyList(),
+    val authors: List<AuthorDto> = emptyList(),
     val lastSyncAt: String = "",
     val isOffline: Boolean = false,
     val isSyncing: Boolean = false,
@@ -107,6 +108,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 items = snap.items,
                 locations = snap.locations,
                 users = snap.users,
+                authors = snap.authors,
                 lastSyncAt = snap.lastSyncAt
             )
         }
@@ -183,7 +185,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     lastSyncAt = syncResp.serverTime,
                     items = mergedItems,
                     locations = syncResp.locations,
-                    users = users
+                    users = users,
+                    authors = syncResp.authors
                 )
                 cache.saveSnapshot(snap)
                 _uiState.update {
@@ -191,6 +194,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         items = mergedItems,
                         locations = syncResp.locations,
                         users = users,
+                        authors = syncResp.authors,
                         lastSyncAt = syncResp.serverTime,
                         isOffline = false,
                         isSyncing = false
@@ -331,6 +335,68 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun createManualBook(
+        title: String,
+        authorsText: String,
+        isbn: String,
+        locationId: String?,
+        ownerId: String?,
+        tagsText: String
+    ) {
+        viewModelScope.launch {
+            try {
+                val authors = authorsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val tags = tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val cleanIsbn = LibraryFilter.normalizeBarcode(isbn)
+                val created = api.createItem(
+                    CreateItemRequestDto(
+                        title = title.trim(),
+                        barcode = cleanIsbn,
+                        locationId = locationId,
+                        ownerId = ownerId,
+                        tags = tags,
+                        book = BookDetailsDto(
+                            authors = authors,
+                            isbn13 = if (cleanIsbn.length == 13) cleanIsbn else "",
+                            isbn10 = if (cleanIsbn.length == 10) cleanIsbn else ""
+                        )
+                    )
+                )
+                mergeLocalItem(created)
+                _uiState.update { it.copy(message = "„${created.title}“ gespeichert") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(message = e.message ?: "Speichern fehlgeschlagen") }
+            }
+        }
+    }
+
+    fun fetchCoverForItem(itemId: String) {
+        viewModelScope.launch {
+            try {
+                api.fetchCover(itemId)
+                _uiState.update { it.copy(message = "Cover heruntergeladen") }
+                syncNow(full = false)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(message = e.message ?: "Kein Cover gefunden") }
+            }
+        }
+    }
+
+    fun deleteItem(itemId: String) {
+        viewModelScope.launch {
+            try {
+                api.deleteItem(itemId)
+                _uiState.update { st ->
+                    val next = st.items.filterNot { it.id == itemId }
+                    cache.saveSnapshot(LibrarySnapshot(st.lastSyncAt, next, st.locations, st.users, st.authors))
+                    st.copy(items = next, message = "Buch gelöscht")
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(message = e.message ?: "Löschen fehlgeschlagen") }
+            }
+        }
+    }
+
     fun updateReadingState(itemId: String, progressStatus: String, rating: Int) {
         viewModelScope.launch {
             try {
@@ -340,7 +406,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val updated = st.items.map { item ->
                         if (item.id == itemId) item.copy(myState = newState) else item
                     }
-                    cache.saveSnapshot(LibrarySnapshot(st.lastSyncAt, updated, st.locations, st.users))
+                    cache.saveSnapshot(LibrarySnapshot(st.lastSyncAt, updated, st.locations, st.users, st.authors))
                     st.copy(items = updated, message = "Lesestatus aktualisiert")
                 }
             } catch (e: Exception) {
@@ -352,7 +418,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun mergeLocalItem(item: MediaItemDto) {
         _uiState.update { st ->
             val next = listOf(item) + st.items.filterNot { it.id == item.id }
-            cache.saveSnapshot(LibrarySnapshot(st.lastSyncAt, next, st.locations, st.users))
+            cache.saveSnapshot(LibrarySnapshot(st.lastSyncAt, next, st.locations, st.users, st.authors))
             st.copy(items = next)
         }
     }
