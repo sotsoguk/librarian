@@ -667,6 +667,27 @@ func (r *Repository) DeleteLocation(ctx context.Context, id string) error {
 	return err
 }
 
+func (r *Repository) UpdateLocation(ctx context.Context, id, name, description string) (*Location, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 80 {
+		return nil, fmt.Errorf("%w: location name required", ErrInvalidInput)
+	}
+	res, err := r.db.ExecContext(ctx, `UPDATE locations SET name = ?, description = ? WHERE id = ?`, name, strings.TrimSpace(description), id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	var l Location
+	err = r.db.QueryRowContext(ctx, `SELECT id, name, description, created_at FROM locations WHERE id = ?`, id).
+		Scan(&l.ID, &l.Name, &l.Description, &l.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
 func (r *Repository) ListTags(ctx context.Context) ([]Tag, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT t.id, t.name,
@@ -685,11 +706,90 @@ func (r *Repository) ListTags(ctx context.Context) ([]Tag, error) {
 		if err := rows.Scan(&t.ID, &t.Name, &t.ItemCount); err != nil {
 			return nil, err
 		}
-		if t.ItemCount > 0 {
-			tags = append(tags, t)
-		}
+		tags = append(tags, t)
 	}
 	return tags, rows.Err()
+}
+
+func (r *Repository) CreateTag(ctx context.Context, name string) (*Tag, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 48 {
+		return nil, fmt.Errorf("%w: tag name required", ErrInvalidInput)
+	}
+	var existing Tag
+	err := r.db.QueryRowContext(ctx, `SELECT id, name FROM tags WHERE name = ? COLLATE NOCASE`, name).Scan(&existing.ID, &existing.Name)
+	if err == nil {
+		return &existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	t := &Tag{ID: uuid.NewString(), Name: name}
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO tags (id, name) VALUES (?, ?)`, t.ID, t.Name); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (r *Repository) UpdateTag(ctx context.Context, id, name string) (*Tag, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 48 {
+		return nil, fmt.Errorf("%w: tag name required", ErrInvalidInput)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `UPDATE tags SET name = ? WHERE id = ?`, name, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+
+	itemIDs, err := queryStringListTx(ctx, tx, `SELECT media_item_id FROM media_tags WHERE tag_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, itemID := range itemIDs {
+		_, _ = tx.ExecContext(ctx, `UPDATE media_items SET updated_at = ? WHERE id = ?`, now, itemID)
+		if err := refreshItemFTSTx(ctx, tx, itemID); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &Tag{ID: id, Name: name}, nil
+}
+
+func (r *Repository) DeleteTag(ctx context.Context, id string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	itemIDs, err := queryStringListTx(ctx, tx, `SELECT media_item_id FROM media_tags WHERE tag_id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, itemID := range itemIDs {
+		_, _ = tx.ExecContext(ctx, `UPDATE media_items SET updated_at = ? WHERE id = ?`, now, itemID)
+		if err := refreshItemFTSTx(ctx, tx, itemID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Authors
@@ -789,6 +889,214 @@ func (r *Repository) CreateAuthor(ctx context.Context, name string) (*Author, er
 func (r *Repository) DeleteAuthor(ctx context.Context, id string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM authors WHERE id = ?`, id)
 	return err
+}
+
+func (r *Repository) UpdateAuthor(ctx context.Context, id, name string) (*Author, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 120 {
+		return nil, fmt.Errorf("%w: author name required", ErrInvalidInput)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `UPDATE authors SET name = ? WHERE id = ?`, name, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+
+	itemIDs, err := queryStringListTx(ctx, tx, `SELECT media_item_id FROM media_authors WHERE author_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, itemID := range itemIDs {
+		names, err := queryStringListTx(ctx, tx, `
+			SELECT a.name FROM media_authors ma
+			JOIN authors a ON a.id = ma.author_id
+			WHERE ma.media_item_id = ?
+			ORDER BY ma.position ASC
+		`, itemID)
+		if err != nil {
+			return nil, err
+		}
+		authorsJSON, _ := json.Marshal(names)
+		if _, err := tx.ExecContext(ctx, `UPDATE book_details SET authors_json = ? WHERE media_item_id = ?`, string(authorsJSON), itemID); err != nil {
+			return nil, err
+		}
+		_, _ = tx.ExecContext(ctx, `UPDATE media_items SET updated_at = ? WHERE id = ?`, now, itemID)
+		if err := refreshItemFTSTx(ctx, tx, itemID); err != nil {
+			return nil, err
+		}
+	}
+
+	var a Author
+	if err := tx.QueryRowContext(ctx, `SELECT id, name, created_at FROM authors WHERE id = ?`, id).Scan(&a.ID, &a.Name, &a.CreatedAt); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (r *Repository) BulkUpdateItems(ctx context.Context, userID string, in BulkUpdateInput) (int, error) {
+	if len(in.ItemIDs) == 0 {
+		return 0, fmt.Errorf("%w: item_ids required", ErrInvalidInput)
+	}
+	if in.SetStatus && !isValidStatus(in.Status) {
+		return 0, fmt.Errorf("%w: invalid status", ErrInvalidInput)
+	}
+	if in.SetProgressStatus {
+		switch in.ProgressStatus {
+		case "unread", "reading", "finished", "abandoned":
+		default:
+			return 0, fmt.Errorf("%w: invalid progress_status", ErrInvalidInput)
+		}
+	}
+	if in.SetRating && (in.Rating < 0 || in.Rating > 5) {
+		return 0, fmt.Errorf("%w: rating must be 0..5", ErrInvalidInput)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	updated := 0
+	for _, id := range in.ItemIDs {
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM media_items WHERE id = ? AND deleted_at IS NULL`, id).Scan(&exists); err != nil {
+			continue
+		}
+
+		if in.SetLocation {
+			if _, err := tx.ExecContext(ctx, `UPDATE media_items SET location_id = ?, updated_at = ? WHERE id = ?`, nullStrPtr(in.LocationID), now, id); err != nil {
+				return 0, err
+			}
+		}
+		if in.SetOwner {
+			if _, err := tx.ExecContext(ctx, `UPDATE media_items SET owner_id = ?, updated_at = ? WHERE id = ?`, nullStrPtr(in.OwnerID), now, id); err != nil {
+				return 0, err
+			}
+		}
+		if in.SetStatus {
+			if _, err := tx.ExecContext(ctx, `UPDATE media_items SET status = ?, updated_at = ? WHERE id = ?`, in.Status, now, id); err != nil {
+				return 0, err
+			}
+		}
+		if in.SetAuthors {
+			cleanAuthors, err := replaceAuthorsTx(ctx, tx, id, in.Authors)
+			if err != nil {
+				return 0, err
+			}
+			authorsJSON, _ := json.Marshal(cleanAuthors)
+			if _, err := tx.ExecContext(ctx, `UPDATE book_details SET authors_json = ? WHERE media_item_id = ?`, string(authorsJSON), id); err != nil {
+				return 0, err
+			}
+		}
+		if len(in.AddTags) > 0 {
+			existingTags, err := queryStringListTx(ctx, tx, `SELECT t.name FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_item_id = ?`, id)
+			if err != nil {
+				return 0, err
+			}
+			combined := append(existingTags, in.AddTags...)
+			if _, err := replaceTagsTx(ctx, tx, id, combined); err != nil {
+				return 0, err
+			}
+		}
+		if in.SetProgressStatus || in.SetRating {
+			var curProg, curNotes string
+			var curRating int
+			err := tx.QueryRowContext(ctx, `SELECT progress_status, rating, personal_notes FROM user_item_states WHERE user_id = ? AND media_item_id = ?`, userID, id).
+				Scan(&curProg, &curRating, &curNotes)
+			if errors.Is(err, sql.ErrNoRows) {
+				curProg = "unread"
+			} else if err != nil {
+				return 0, err
+			}
+			if in.SetProgressStatus {
+				curProg = in.ProgressStatus
+			}
+			if in.SetRating {
+				curRating = in.Rating
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO user_item_states (user_id, media_item_id, progress_status, rating, personal_notes, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(user_id, media_item_id) DO UPDATE SET
+					progress_status = excluded.progress_status,
+					rating = excluded.rating,
+					updated_at = excluded.updated_at
+			`, userID, id, curProg, curRating, curNotes, now); err != nil {
+				return 0, err
+			}
+		}
+
+		_, _ = tx.ExecContext(ctx, `UPDATE media_items SET updated_at = ? WHERE id = ?`, now, id)
+		if in.SetAuthors || len(in.AddTags) > 0 {
+			if err := refreshItemFTSTx(ctx, tx, id); err != nil {
+				return 0, err
+			}
+		}
+		updated++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+func queryStringListTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func refreshItemFTSTx(ctx context.Context, tx *sql.Tx, itemID string) error {
+	var title, subtitle, barcode, notes string
+	var authorsJSON, series, publisher sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT m.title, m.subtitle, m.barcode, m.notes, b.authors_json, b.series_name, b.publisher
+		FROM media_items m
+		LEFT JOIN book_details b ON b.media_item_id = m.id
+		WHERE m.id = ? AND m.deleted_at IS NULL
+	`, itemID).Scan(&title, &subtitle, &barcode, &notes, &authorsJSON, &series, &publisher)
+	if err != nil {
+		return err
+	}
+	var authors []string
+	if authorsJSON.Valid && authorsJSON.String != "" {
+		_ = json.Unmarshal([]byte(authorsJSON.String), &authors)
+	}
+	tags, err := queryStringListTx(ctx, tx, `SELECT t.name FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_item_id = ?`, itemID)
+	if err != nil {
+		return err
+	}
+	return upsertFTSTx(ctx, tx, itemID, title, subtitle, &BookDetails{
+		Authors:    authors,
+		SeriesName: series.String,
+		Publisher:  publisher.String,
+	}, barcode, notes, tags)
 }
 
 func replaceAuthorsTx(ctx context.Context, tx *sql.Tx, itemID string, authors []string) ([]string, error) {

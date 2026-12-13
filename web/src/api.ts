@@ -1,6 +1,7 @@
 import type {
   Author,
   BookLookupResult,
+  BulkUpdatePayload,
   CreateItemPayload,
   Location,
   MediaItem,
@@ -131,6 +132,14 @@ export const api = {
     await request(`/api/v1/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  async bulkUpdateItems(payload: BulkUpdatePayload): Promise<number> {
+    const res = await request<{ updated: number }>('/api/v1/items/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.updated;
+  },
+
   async updateState(id: string, state: UserItemState): Promise<UserItemState> {
     const res = await request<{ state: UserItemState }>(`/api/v1/items/${encodeURIComponent(id)}/state`, {
       method: 'PUT',
@@ -173,6 +182,14 @@ export const api = {
     return res.location;
   },
 
+  async updateLocation(id: string, name: string, description: string): Promise<Location> {
+    const res = await request<{ location: Location }>(`/api/v1/locations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, description }),
+    });
+    return res.location;
+  },
+
   async deleteLocation(id: string): Promise<void> {
     await request(`/api/v1/locations/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -190,6 +207,14 @@ export const api = {
     return res.author;
   },
 
+  async updateAuthor(id: string, name: string): Promise<Author> {
+    const res = await request<{ author: Author }>(`/api/v1/authors/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+    return res.author;
+  },
+
   async deleteAuthor(id: string): Promise<void> {
     await request(`/api/v1/authors/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -197,5 +222,25 @@ export const api = {
   async listTags(): Promise<Tag[]> {
     const res = await request<{ tags: Tag[] }>('/api/v1/tags');
     return res.tags;
+  },
+
+  async createTag(name: string): Promise<Tag> {
+    const res = await request<{ tag: Tag }>('/api/v1/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    return res.tag;
+  },
+
+  async updateTag(id: string, name: string): Promise<Tag> {
+    const res = await request<{ tag: Tag }>(`/api/v1/tags/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+    return res.tag;
+  },
+
+  async deleteTag(id: string): Promise<void> {
+    await request(`/api/v1/tags/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 };

@@ -106,3 +106,20 @@ type SyncResponse struct {
 	Tags       []Tag        `json:"tags"`
 	Authors    []Author     `json:"authors"`
 }
+
+type BulkUpdateInput struct {
+	ItemIDs           []string `json:"item_ids"`
+	SetLocation       bool     `json:"set_location"`
+	LocationID        *string  `json:"location_id"`
+	SetOwner          bool     `json:"set_owner"`
+	OwnerID           *string  `json:"owner_id"`
+	SetStatus         bool     `json:"set_status"`
+	Status            string   `json:"status"`
+	SetAuthors        bool     `json:"set_authors"`
+	Authors           []string `json:"authors"`
+	SetProgressStatus bool     `json:"set_progress_status"`
+	ProgressStatus    string   `json:"progress_status"`
+	SetRating         bool     `json:"set_rating"`
+	Rating            int      `json:"rating"`
+	AddTags           []string `json:"add_tags"`
+}

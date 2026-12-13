@@ -103,3 +103,20 @@ export interface CreateItemPayload {
   tags: string[];
   book: BookDetails;
 }
+
+export interface BulkUpdatePayload {
+  item_ids: string[];
+  set_location?: boolean;
+  location_id?: string | null;
+  set_owner?: boolean;
+  owner_id?: string | null;
+  set_status?: boolean;
+  status?: 'owned' | 'wishlist' | 'lent' | 'sold';
+  set_authors?: boolean;
+  authors?: string[];
+  set_progress_status?: boolean;
+  progress_status?: 'unread' | 'reading' | 'finished' | 'abandoned';
+  set_rating?: boolean;
+  rating?: number;
+  add_tags?: string[];
+}

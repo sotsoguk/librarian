@@ -96,6 +96,7 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/items", s.withAuth(s.handleListItems))
 	s.mux.HandleFunc("POST /api/v1/items", s.withAuth(s.handleCreateItem))
+	s.mux.HandleFunc("POST /api/v1/items/bulk", s.withAuth(s.handleBulkUpdateItems))
 	s.mux.HandleFunc("GET /api/v1/items/{id}", s.withAuth(s.handleGetItem))
 	s.mux.HandleFunc("PATCH /api/v1/items/{id}", s.withAuth(s.handleUpdateItem))
 	s.mux.HandleFunc("DELETE /api/v1/items/{id}", s.withAuth(s.handleDeleteItem))
@@ -109,13 +110,18 @@ func (s *Server) registerRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/locations", s.withAuth(s.handleListLocations))
 	s.mux.HandleFunc("POST /api/v1/locations", s.withAuth(s.handleCreateLocation))
+	s.mux.HandleFunc("PATCH /api/v1/locations/{id}", s.withAuth(s.handleUpdateLocation))
 	s.mux.HandleFunc("DELETE /api/v1/locations/{id}", s.withAuth(s.handleDeleteLocation))
 
 	s.mux.HandleFunc("GET /api/v1/authors", s.withAuth(s.handleListAuthors))
 	s.mux.HandleFunc("POST /api/v1/authors", s.withAuth(s.handleCreateAuthor))
+	s.mux.HandleFunc("PATCH /api/v1/authors/{id}", s.withAuth(s.handleUpdateAuthor))
 	s.mux.HandleFunc("DELETE /api/v1/authors/{id}", s.withAuth(s.handleDeleteAuthor))
 
 	s.mux.HandleFunc("GET /api/v1/tags", s.withAuth(s.handleListTags))
+	s.mux.HandleFunc("POST /api/v1/tags", s.withAuth(s.handleCreateTag))
+	s.mux.HandleFunc("PATCH /api/v1/tags/{id}", s.withAuth(s.handleUpdateTag))
+	s.mux.HandleFunc("DELETE /api/v1/tags/{id}", s.withAuth(s.handleDeleteTag))
 	s.mux.HandleFunc("GET /api/v1/export/json", s.withAuth(s.handleExportJSON))
 	s.mux.HandleFunc("GET /api/v1/export/csv", s.withAuth(s.handleExportCSV))
 
@@ -520,6 +526,25 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"item": item})
 }
 
+func (s *Server) handleBulkUpdateItems(w http.ResponseWriter, r *http.Request) {
+	var in media.BulkUpdateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	count, err := s.repo.BulkUpdateItems(r.Context(), currentUser(r).ID, in)
+	if err != nil {
+		if errors.Is(err, media.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("bulk update error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not update items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": count})
+}
+
 func (s *Server) handleGetItem(w http.ResponseWriter, r *http.Request) {
 	item, err := s.repo.GetItem(r.Context(), r.PathValue("id"), currentUser(r).ID)
 	if err != nil {
@@ -805,6 +830,35 @@ func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"location": loc})
 }
 
+func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	loc, err := s.repo.UpdateLocation(r.Context(), r.PathValue("id"), req.Name, req.Description)
+	if err != nil {
+		switch {
+		case errors.Is(err, media.ErrNotFound):
+			writeError(w, http.StatusNotFound, "location not found")
+		case errors.Is(err, media.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				writeError(w, http.StatusConflict, "location name already exists")
+				return
+			}
+			log.Printf("update location error: %v", err)
+			writeError(w, http.StatusInternalServerError, "could not update location")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"location": loc})
+}
+
 func (s *Server) handleDeleteLocation(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.DeleteLocation(r.Context(), r.PathValue("id")); err != nil {
 		log.Printf("delete location error: %v", err)
@@ -845,6 +899,34 @@ func (s *Server) handleCreateAuthor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"author": author})
 }
 
+func (s *Server) handleUpdateAuthor(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	author, err := s.repo.UpdateAuthor(r.Context(), r.PathValue("id"), req.Name)
+	if err != nil {
+		switch {
+		case errors.Is(err, media.ErrNotFound):
+			writeError(w, http.StatusNotFound, "author not found")
+		case errors.Is(err, media.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				writeError(w, http.StatusConflict, "author name already exists")
+				return
+			}
+			log.Printf("update author error: %v", err)
+			writeError(w, http.StatusInternalServerError, "could not update author")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"author": author})
+}
+
 func (s *Server) handleDeleteAuthor(w http.ResponseWriter, r *http.Request) {
 	if err := s.repo.DeleteAuthor(r.Context(), r.PathValue("id")); err != nil {
 		log.Printf("delete author error: %v", err)
@@ -862,6 +944,64 @@ func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tags": tags})
+}
+
+func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tag, err := s.repo.CreateTag(r.Context(), req.Name)
+	if err != nil {
+		if errors.Is(err, media.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("create tag error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not create tag")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"tag": tag})
+}
+
+func (s *Server) handleUpdateTag(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tag, err := s.repo.UpdateTag(r.Context(), r.PathValue("id"), req.Name)
+	if err != nil {
+		switch {
+		case errors.Is(err, media.ErrNotFound):
+			writeError(w, http.StatusNotFound, "tag not found")
+		case errors.Is(err, media.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			if strings.Contains(strings.ToLower(err.Error()), "unique") {
+				writeError(w, http.StatusConflict, "tag name already exists")
+				return
+			}
+			log.Printf("update tag error: %v", err)
+			writeError(w, http.StatusInternalServerError, "could not update tag")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tag": tag})
+}
+
+func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
+	if err := s.repo.DeleteTag(r.Context(), r.PathValue("id")); err != nil {
+		log.Printf("delete tag error: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not delete tag")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (s *Server) handleExportJSON(w http.ResponseWriter, r *http.Request) {
