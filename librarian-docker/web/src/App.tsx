@@ -76,7 +76,7 @@ export default function App() {
   const [tagFilter, setTagFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [progressFilter, setProgressFilter] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'compact' | 'list'>('grid');
 
   // Sidebar UX
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -242,15 +242,38 @@ export default function App() {
         </div>
 
         <div className="topbar-actions">
-          <button
-            className="btn"
-            onClick={() => {
-              setViewMode(viewMode === 'grid' ? 'list' : 'grid');
-              setSelectedIds([]);
-            }}
-          >
-            {viewMode === 'grid' ? 'Liste' : 'Kacheln'}
-          </button>
+          <div className="view-switch" role="group" aria-label="Ansicht wechseln">
+            <button
+              type="button"
+              className={`view-switch-btn ${viewMode === 'grid' ? 'view-switch-active' : ''}`}
+              onClick={() => {
+                setViewMode('grid');
+                setSelectedIds([]);
+              }}
+            >
+              Kacheln
+            </button>
+            <button
+              type="button"
+              className={`view-switch-btn ${viewMode === 'compact' ? 'view-switch-active' : ''}`}
+              onClick={() => {
+                setViewMode('compact');
+                setSelectedIds([]);
+              }}
+            >
+              Klein
+            </button>
+            <button
+              type="button"
+              className={`view-switch-btn ${viewMode === 'list' ? 'view-switch-active' : ''}`}
+              onClick={() => {
+                setViewMode('list');
+                setSelectedIds([]);
+              }}
+            >
+              Liste
+            </button>
+          </div>
           <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
             + Buch
           </button>
@@ -501,8 +524,8 @@ export default function App() {
                 + Buch hinzufügen
               </button>
             </div>
-          ) : viewMode === 'grid' ? (
-            <div className="grid">
+          ) : viewMode === 'grid' || viewMode === 'compact' ? (
+            <div className={viewMode === 'compact' ? 'grid-compact' : 'grid'}>
               {items.map((item) => (
                 <article key={item.id} className="card" onClick={() => setSelectedItem(item)}>
                   <div className="cover-box">
@@ -523,14 +546,16 @@ export default function App() {
                   <div className="card-body">
                     <div className="card-title">{item.title}</div>
                     <div className="card-meta">{item.book?.authors?.join(', ') || 'Unbekannter Autor'}</div>
-                    <div className="badges">
-                      {item.location_name && <span className="badge">{item.location_name}</span>}
-                      <span className="badge badge-accent">{item.owner_name || 'Gemeinsam'}</span>
-                      {item.status !== 'owned' && <span className="badge">{STATUS_LABELS[item.status]}</span>}
-                      {item.my_state?.progress_status && item.my_state.progress_status !== 'unread' && (
-                        <span className="badge">{PROGRESS_LABELS[item.my_state.progress_status]}</span>
-                      )}
-                    </div>
+                    {viewMode === 'grid' && (
+                      <div className="badges">
+                        {item.location_name && <span className="badge">{item.location_name}</span>}
+                        <span className="badge badge-accent">{item.owner_name || 'Gemeinsam'}</span>
+                        {item.status !== 'owned' && <span className="badge">{STATUS_LABELS[item.status]}</span>}
+                        {item.my_state?.progress_status && item.my_state.progress_status !== 'unread' && (
+                          <span className="badge">{PROGRESS_LABELS[item.my_state.progress_status]}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </article>
               ))}

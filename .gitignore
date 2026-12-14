@@ -7,22 +7,21 @@
 keystore.properties
 local.properties
 
-# Server / Data
+# Docker / Server / Web
 data/
-server/aglibrarian
-server/webdist/*
-!server/webdist/.gitkeep
-
-# Web
-web/node_modules/
-web/dist/
+librarian-docker/data/
+librarian-docker/server/aglibrarian
+librarian-docker/server/webdist/*
+!librarian-docker/server/webdist/.gitkeep
+librarian-docker/web/node_modules/
+librarian-docker/web/dist/
 
 # Android
-android/.gradle/
-android/build/
-android/app/build/
-android/.idea/
-android/local.properties
-android/keystore.properties
-android/*.jks
-android/*.keystore
+librarian-android/.gradle/
+librarian-android/build/
+librarian-android/app/build/
+librarian-android/.idea/
+librarian-android/local.properties
+librarian-android/keystore.properties
+librarian-android/*.jks
+librarian-android/*.keystore
